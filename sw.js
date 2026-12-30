@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cn-speaking-static-v2';
+const CACHE_NAME = 'cn-speaking-static-v3';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const STATIC_ASSETS = [
   './tts-engine.js',
   './pinyin-analyzer.js',
   './chinese-knowledge.js',
+  './sync-engine.js',
   './manifest.json',
   './icon.svg',
 ];

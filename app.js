@@ -2,6 +2,7 @@ import { STTEngine } from './stt-engine.js';
 import { TTSEngine, getChineseVoices, isNaturalVoice } from './tts-engine.js';
 import { analyzeSpeechLocal, analyzeSpeechWithApi, toPinyin } from './pinyin-analyzer.js';
 import { segmentAndAnalyzeVocab, detectGrammarPatterns, getPatternByKey } from './chinese-knowledge.js';
+import { SyncEngine } from './sync-engine.js';
 
 const SAMPLES = [
   { hanzi: '你好，请问洗手间在哪里？', meaning: 'Xin chào, cho hỏi nhà vệ sinh ở đâu ạ?' },
@@ -31,6 +32,11 @@ const DEFAULT_SETTINGS = {
 };
 
 const els = {
+  // Auth & Sync
+  syncStatusBadge: document.getElementById('sync-status-badge'),
+  btnSyncNow: document.getElementById('btn-sync-now'),
+  btnAuth: document.getElementById('btn-auth'),
+
   // Tabs & Views
   tabLinks: document.querySelectorAll('.tab-link'),
   navVocabCount: document.getElementById('nav-vocab-count'),
@@ -164,34 +170,47 @@ function loadSettings() {
   return { ...DEFAULT_SETTINGS, ...(loadJson(SETTINGS_KEY, {}) || {}) };
 }
 
-function saveSettings(settings) {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+function saveSettings(settings, { sync = true } = {}) {
+  const payload = { ...settings, updatedAt: settings.updatedAt || Date.now() };
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
+  if (sync) syncEngine?.scheduleSync();
 }
 
 function loadHistory() {
   return loadJson(HISTORY_KEY, []);
 }
 
-function saveHistory(items) {
+function saveHistory(items, { sync = true } = {}) {
   localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, MAX_HISTORY)));
+  if (sync) syncEngine?.scheduleSync();
 }
 
-function loadVocab() {
+function loadVocabRaw() {
   return loadJson(VOCAB_KEY, []);
 }
 
-function saveVocab(items) {
-  localStorage.setItem(VOCAB_KEY, JSON.stringify(items));
-  updateNavCounts();
+function loadVocab() {
+  return loadVocabRaw().filter((x) => !x.deleted);
 }
 
-function loadPatterns() {
+function saveVocab(items, { sync = true } = {}) {
+  localStorage.setItem(VOCAB_KEY, JSON.stringify(items));
+  updateNavCounts();
+  if (sync) syncEngine?.scheduleSync();
+}
+
+function loadPatternsRaw() {
   return loadJson(PATTERNS_KEY, []);
 }
 
-function savePatterns(items) {
+function loadPatterns() {
+  return loadPatternsRaw().filter((x) => !x.deleted);
+}
+
+function savePatterns(items, { sync = true } = {}) {
   localStorage.setItem(PATTERNS_KEY, JSON.stringify(items));
   updateNavCounts();
+  if (sync) syncEngine?.scheduleSync();
 }
 
 function updateNavCounts() {
@@ -356,22 +375,27 @@ function selectSample(index) {
 }
 
 function toggleSavedVocabItem(item) {
-  const list = loadVocab();
+  const list = loadVocabRaw();
   const idx = list.findIndex((x) => x.id === item.id);
-  if (idx >= 0) {
-    list.splice(idx, 1);
+  const now = Date.now();
+  if (idx >= 0 && !list[idx].deleted) {
+    list[idx] = { ...list[idx], deleted: true, updatedAt: now };
     saveVocab(list);
     return false;
   }
-  list.unshift({
+  const entry = {
     id: item.id,
     kind: item.kind,
     hanzi: item.hanzi,
     pinyin: item.pinyin || toPinyin(item.hanzi),
     note: item.note || '',
     mastered: false,
-    ts: Date.now(),
-  });
+    deleted: false,
+    ts: now,
+    updatedAt: now,
+  };
+  if (idx >= 0) list[idx] = entry;
+  else list.unshift(entry);
   saveVocab(list);
   return true;
 }
@@ -381,14 +405,17 @@ function isVocabSaved(id) {
 }
 
 function toggleSavedPattern(pattern) {
-  const list = loadPatterns();
+  const list = loadPatternsRaw();
   const idx = list.findIndex((p) => p.key === pattern.key);
-  if (idx >= 0) {
-    list.splice(idx, 1);
+  const now = Date.now();
+  if (idx >= 0 && !list[idx].deleted) {
+    list[idx] = { ...list[idx], deleted: true, updatedAt: now };
     savePatterns(list);
     return false;
   }
-  list.unshift({ key: pattern.key, passed: false, ts: Date.now() });
+  const entry = { key: pattern.key, passed: idx >= 0 ? Boolean(list[idx].passed) : false, deleted: false, ts: now, updatedAt: now };
+  if (idx >= 0) list[idx] = entry;
+  else list.unshift(entry);
   savePatterns(list);
   return true;
 }
@@ -400,11 +427,13 @@ function autoCollectPatterns(target, spoken) {
   ];
   if (!detected.length) return;
 
-  const list = loadPatterns();
+  const list = loadPatternsRaw();
+  const now = Date.now();
   let changed = false;
   for (const p of detected) {
-    if (!list.some((item) => item.key === p.key)) {
-      list.unshift({ key: p.key, passed: false, ts: Date.now() });
+    const existing = list.find((item) => item.key === p.key);
+    if (!existing) {
+      list.unshift({ key: p.key, passed: false, deleted: false, ts: now, updatedAt: now });
       changed = true;
     }
   }
@@ -990,17 +1019,23 @@ els.vocabFilterBtns.forEach((btn) => {
 els.btnVpTts.addEventListener('click', () => speakChinese(els.vpHanzi.textContent.trim(), els.btnVpTts));
 
 els.btnVpMastered.addEventListener('click', () => {
-  const list = loadVocab();
-  const item = list.find((x) => x.id === selectedVocabId);
+  const list = loadVocabRaw();
+  const item = list.find((x) => x.id === selectedVocabId && !x.deleted);
   if (!item) return;
   item.mastered = !item.mastered;
+  item.updatedAt = Date.now();
   saveVocab(list);
   selectVocabItem(item.id);
 });
 
 els.btnVpDelete.addEventListener('click', () => {
-  const list = loadVocab().filter((x) => x.id !== selectedVocabId);
-  saveVocab(list);
+  const list = loadVocabRaw();
+  const item = list.find((x) => x.id === selectedVocabId);
+  if (item) {
+    item.deleted = true;
+    item.updatedAt = Date.now();
+    saveVocab(list);
+  }
   selectedVocabId = null;
   els.vocabPracticePanel.classList.add('hidden');
   renderSavedVocab();
@@ -1054,8 +1089,13 @@ els.inputImportVocab.addEventListener('change', async (e) => {
 els.btnPdTts.addEventListener('click', () => speakChinese(els.pdExample.textContent.trim(), els.btnPdTts));
 
 els.btnPdDelete.addEventListener('click', () => {
-  const list = loadPatterns().filter((x) => x.key !== selectedPatternKey);
-  savePatterns(list);
+  const list = loadPatternsRaw();
+  const entry = list.find((x) => x.key === selectedPatternKey);
+  if (entry) {
+    entry.deleted = true;
+    entry.updatedAt = Date.now();
+    savePatterns(list);
+  }
   selectedPatternKey = null;
   els.patternDetailPanel.classList.add('hidden');
   renderSavedPatterns();
@@ -1077,10 +1117,11 @@ els.btnPdCheck.addEventListener('click', () => {
   if (res.ok) {
     els.pdFeedbackBox.classList.add('pass');
     els.pdFeedbackBox.textContent = `Đạt! Câu "${userText}" (${toPinyin(userText)}) dùng đúng cấu trúc ${def.name}.`;
-    const list = loadPatterns();
-    const entry = list.find((x) => x.key === selectedPatternKey);
+    const list = loadPatternsRaw();
+    const entry = list.find((x) => x.key === selectedPatternKey && !x.deleted);
     if (entry) {
       entry.passed = true;
+      entry.updatedAt = Date.now();
       savePatterns(list);
       selectPattern(selectedPatternKey);
       els.pdTestInput.value = userText;
@@ -1120,6 +1161,7 @@ els.btnSaveSettings.addEventListener('click', () => {
     endpointUrl: els.sttEndpointInput.value.trim(),
     gradingMode: els.gradingModeSelect.value,
     gradingEndpointUrl: els.gradingEndpointInput.value.trim(),
+    updatedAt: Date.now(),
   };
   saveSettings(nextSettings);
   tts.configure({
@@ -1134,6 +1176,68 @@ els.btnSaveSettings.addEventListener('click', () => {
   els.settingsDialog.close();
 });
 
+// --- Firebase Auth + Firestore Sync ---
+const syncEngine = new SyncEngine({
+  getLocalState: () => ({
+    vocab: loadVocabRaw(),
+    patterns: loadPatternsRaw(),
+    history: loadHistory(),
+    settings: loadSettings(),
+  }),
+  applyMergedState: ({ vocab, patterns, history, settings }) => {
+    saveVocab(vocab, { sync: false });
+    savePatterns(patterns, { sync: false });
+    saveHistory(history, { sync: false });
+    saveSettings(settings, { sync: false });
+
+    tts.configure({
+      providerType: settings.ttsProvider,
+      voiceURI: settings.ttsVoiceURI,
+      endpointUrl: settings.ttsEndpointUrl,
+      rate: ttsRate,
+    });
+    stt.configure({ providerType: settings.providerType, endpointUrl: settings.endpointUrl });
+    vocabStt.configure({ providerType: settings.providerType, endpointUrl: settings.endpointUrl });
+
+    syncSettingsUI();
+    renderHistory();
+    renderSavedVocab();
+    renderSavedPatterns();
+  },
+  onAuthChange: (user) => {
+    if (user) {
+      const label = user.displayName || user.email || 'Tài khoản';
+      els.btnAuth.textContent = `Đăng xuất (${label.split(' ')[0]})`;
+      els.btnSyncNow.classList.remove('hidden');
+    } else {
+      els.btnAuth.textContent = 'Đăng nhập Google';
+      els.btnSyncNow.classList.add('hidden');
+    }
+  },
+  onStatusChange: (status, text) => {
+    els.syncStatusBadge.textContent = text;
+    els.syncStatusBadge.className = `badge ${
+      status === 'synced' ? 'badge-success' : 'badge-neutral'
+    }`;
+  },
+});
+
+els.btnAuth.addEventListener('click', async () => {
+  if (syncEngine.getUser()) {
+    await syncEngine.signOut();
+  } else {
+    try {
+      await syncEngine.signIn();
+    } catch (err) {
+      els.syncStatusBadge.textContent = `Lỗi đăng nhập: ${err.message}`;
+    }
+  }
+});
+
+els.btnSyncNow.addEventListener('click', () => {
+  syncEngine.syncNow();
+});
+
 // Init
 if ('speechSynthesis' in window) {
   window.speechSynthesis.getVoices();
@@ -1144,6 +1248,7 @@ renderHistory();
 syncSettingsUI();
 updateNavCounts();
 switchTab(getTabFromHash());
+syncEngine.init();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
