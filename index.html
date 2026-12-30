@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>Luyện Nói Tiếng Trung — Minimalist Speaking Coach</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">说</span>
+        <div>
+          <h1 class="brand-title">Luyện Nói Tiếng Trung</h1>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-settings" class="icon-btn" type="button" title="Cài đặt STT / Backend" aria-label="Cài đặt STT">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-grid">
+      <!-- 1. Sample Sentence Card -->
+      <section class="card sample-card" aria-label="Câu mẫu tiếng Trung">
+        <div class="card-head">
+          <div class="sample-controls">
+            <select id="sample-select" class="select-input" aria-label="Chọn câu mẫu">
+              <!-- Populated by JS -->
+            </select>
+            <button id="btn-random" class="btn btn-ghost btn-sm" type="button" title="Đổi câu ngẫu nhiên">
+              Ngẫu nhiên
+            </button>
+          </div>
+          <div class="tts-controls">
+            <button id="btn-speed" class="btn btn-ghost btn-sm" type="button" title="Tốc độ đọc mẫu">1.0x</button>
+            <button id="btn-tts" class="btn btn-secondary btn-sm" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+              <span>Nghe mẫu</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="target-editor">
+          <input
+            id="target-input"
+            class="target-hanzi-input"
+            type="text"
+            placeholder="Nhập hoặc dán câu tiếng Trung..."
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <p id="target-pinyin" class="target-pinyin"></p>
+          <p id="target-meaning" class="target-meaning"></p>
+        </div>
+        <p id="voice-warning" class="voice-warning hidden"></p>
+      </section>
+
+      <!-- 2. Mic Control Bar -->
+      <section class="card mic-card" aria-label="Ghi âm giọng nói">
+        <div class="mic-row">
+          <button id="btn-mic" class="mic-btn" type="button" aria-pressed="false">
+            <span class="mic-pulse" aria-hidden="true"></span>
+            <svg class="mic-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" y1="19" x2="12" y2="23"></line>
+              <line x1="8" y1="23" x2="16" y2="23"></line>
+            </svg>
+            <span id="mic-label">Bấm để nói</span>
+          </button>
+
+          <div class="mic-meta">
+            <div class="mic-status-row">
+              <span id="stt-badge" class="badge badge-neutral">Web Speech</span>
+              <span id="mic-timer" class="timer">00:00</span>
+            </div>
+            <p id="mic-hint" class="mic-hint">Nói liên tục, bấm lại để dừng và phân tích.</p>
+          </div>
+
+          <button id="btn-retry" class="btn btn-ghost" type="button" disabled>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+            <span>Thử lại</span>
+          </button>
+        </div>
+
+        <!-- Live Transcript Box -->
+        <div id="live-box" class="live-box hidden" aria-live="polite">
+          <span class="live-dot" aria-hidden="true"></span>
+          <p id="live-transcript" class="live-text"></p>
+        </div>
+      </section>
+
+      <!-- 3. Analysis Result Card -->
+      <section id="result-card" class="card result-card hidden" aria-label="Kết quả phân tích">
+        <div class="result-top">
+          <div class="result-head">
+            <div class="spoken-block">
+              <span class="section-label">Bạn vừa nói</span>
+              <p id="spoken-hanzi" class="spoken-hanzi"></p>
+              <p id="spoken-pinyin" class="spoken-pinyin"></p>
+            </div>
+            <span id="analysis-mode-badge" class="badge badge-neutral">Ước lượng cục bộ</span>
+          </div>
+
+          <div class="metrics-row">
+            <div class="metric-pill">
+              <span class="metric-label">Khớp âm / thanh</span>
+              <strong id="score-match" class="metric-value">0%</strong>
+            </div>
+            <div class="metric-pill">
+              <span class="metric-label">Ngữ pháp</span>
+              <strong id="score-grammar" class="metric-value">—</strong>
+            </div>
+            <div class="metric-pill metric-pill-wide">
+              <span class="metric-label">Ý nghĩa</span>
+              <strong id="score-meaning" class="metric-text">—</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- Diff & Corrections -->
+        <div id="feedback-box" class="feedback-box">
+          <div id="diff-row" class="diff-row"></div>
+          <ul id="issues-list" class="issues-list"></ul>
+          <div id="suggestion-box" class="suggestion-box hidden">
+            <div class="suggestion-head">
+              <span class="section-label">Gợi ý nói tự nhiên</span>
+              <button id="btn-tts-suggestion" class="btn btn-ghost btn-xs" type="button">Nghe câu sửa</button>
+            </div>
+            <p id="suggestion-hanzi" class="suggestion-hanzi"></p>
+            <p id="suggestion-pinyin" class="suggestion-pinyin"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Compact History -->
+      <section class="card history-card" aria-label="Lịch sử luyện tập">
+        <div class="card-head">
+          <h2 class="section-title">Lịch sử gần đây</h2>
+          <button id="btn-clear-history" class="btn btn-ghost btn-xs" type="button">Xóa</button>
+        </div>
+        <div id="history-list" class="history-list">
+          <p class="empty-state">Chưa có lượt luyện tập nào.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings Modal for TTS / STT / Grading -->
+  <dialog id="settings-dialog" class="dialog">
+    <form method="dialog" class="dialog-body">
+      <div class="dialog-head">
+        <h3>Cài đặt Giọng đọc, Mic & Chấm điểm</h3>
+        <button id="btn-close-settings" class="icon-btn" type="button" aria-label="Đóng">✕</button>
+      </div>
+      <div class="settings-section">
+        <span class="section-label">1. Giọng đọc mẫu (TTS)</span>
+        <div class="field">
+          <label for="tts-provider-select">Nguồn phát âm mẫu</label>
+          <select id="tts-provider-select" class="select-input">
+            <option value="webspeech">Giọng trình duyệt (Ưu tiên Natural / Neural)</option>
+            <option value="api">TTS API / Audio mẫu (Endpoint)</option>
+          </select>
+        </div>
+        <div id="tts-voice-field" class="field">
+          <label for="tts-voice-select">Chọn giọng tiếng Trung</label>
+          <select id="tts-voice-select" class="select-input"></select>
+        </div>
+        <div id="tts-url-field" class="field hidden">
+          <label for="tts-endpoint-input">TTS Endpoint URL (POST JSON <code>{text, language, rate}</code>)</label>
+          <input
+            id="tts-endpoint-input"
+            class="text-input"
+            type="url"
+            placeholder="http://localhost:8000/api/tts"
+          />
+          <small class="field-hint">Trả về audio blob hoặc JSON <code>{"audioUrl" / "audioBase64"}</code>.</small>
+        </div>
+      </div>
+      <div class="settings-section">
+        <span class="section-label">2. Nhận diện giọng nói (STT)</span>
+        <div class="field">
+          <label for="stt-provider-select">Chế độ Mic</label>
+          <select id="stt-provider-select" class="select-input">
+            <option value="webspeech">Web Speech API (Trình duyệt — tự nối lại khi ngắt)</option>
+            <option value="mediarecorder">MediaRecorder + STT Backend (Nói dài ổn định)</option>
+          </select>
+        </div>
+        <div id="backend-url-field" class="field hidden">
+          <label for="stt-endpoint-input">STT Endpoint URL (nhận POST FormData `audio`)</label>
+          <input
+            id="stt-endpoint-input"
+            class="text-input"
+            type="url"
+            placeholder="http://localhost:8000/api/stt"
+          />
+          <small class="field-hint">Endpoint trả về JSON dạng <code>{"text": "..."}</code>.</small>
+        </div>
+      </div>
+      <div class="settings-section">
+        <span class="section-label">3. Chấm điểm & Ngữ pháp</span>
+        <div class="field">
+          <label for="grading-mode-select">Chế độ phân tích</label>
+          <select id="grading-mode-select" class="select-input">
+            <option value="local">Ước lượng cục bộ (Offline — Khớp Pinyin & chữ Hán)</option>
+            <option value="api">Chấm thật qua LLM / API</option>
+          </select>
+        </div>
+        <div id="grading-url-field" class="field hidden">
+          <label for="grading-endpoint-input">Grading API URL (POST JSON <code>{target, spoken, audioBase64?}</code>)</label>
+          <input
+            id="grading-endpoint-input"
+            class="text-input"
+            type="url"
+            placeholder="http://localhost:8000/api/grade"
+          />
+          <small class="field-hint">Trả về <code>{phoneticScore, grammarScore, meaningLabel, issues[], suggestion}</code>.</small>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button id="btn-save-settings" class="btn btn-primary" type="button">Lưu</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- pinyin-pro CDN for accurate Hanzi -> Pinyin on arbitrary Chinese input -->
+  <script src="https://cdn.jsdelivr.net/npm/pinyin-pro@3.26.0/dist/index.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
