@@ -319,8 +319,8 @@ function speakChinese(text, triggerBtn = null) {
 
 // --- Tab / Hash Navigation ---
 function getTabFromHash() {
-  const h = (window.location.hash || '#practice').replace('#', '');
-  return ['practice', 'vocab', 'patterns'].includes(h) ? h : 'practice';
+  const raw = (window.location.hash || '#practice').replace(/^#/, '').split('?')[0];
+  return ['practice', 'vocab', 'patterns'].includes(raw) ? raw : 'practice';
 }
 
 function switchTab(tab) {
@@ -1185,40 +1185,57 @@ const syncEngine = new SyncEngine({
     settings: loadSettings(),
   }),
   applyMergedState: ({ vocab, patterns, history, settings }) => {
-    saveVocab(vocab, { sync: false });
-    savePatterns(patterns, { sync: false });
-    saveHistory(history, { sync: false });
-    saveSettings(settings, { sync: false });
+    try {
+      const safeVocab = Array.isArray(vocab) ? vocab : [];
+      const safePatterns = Array.isArray(patterns) ? patterns : [];
+      const safeHistory = Array.isArray(history) ? history : [];
+      const safeSettings = { ...DEFAULT_SETTINGS, ...(settings || {}) };
 
-    tts.configure({
-      providerType: settings.ttsProvider,
-      voiceURI: settings.ttsVoiceURI,
-      endpointUrl: settings.ttsEndpointUrl,
-      rate: ttsRate,
-    });
-    stt.configure({ providerType: settings.providerType, endpointUrl: settings.endpointUrl });
-    vocabStt.configure({ providerType: settings.providerType, endpointUrl: settings.endpointUrl });
+      saveVocab(safeVocab, { sync: false });
+      savePatterns(safePatterns, { sync: false });
+      saveHistory(safeHistory, { sync: false });
+      saveSettings(safeSettings, { sync: false });
 
-    syncSettingsUI();
-    renderHistory();
-    renderSavedVocab();
-    renderSavedPatterns();
+      tts.configure({
+        providerType: safeSettings.ttsProvider,
+        voiceURI: safeSettings.ttsVoiceURI,
+        endpointUrl: safeSettings.ttsEndpointUrl,
+        rate: ttsRate,
+      });
+      stt.configure({ providerType: safeSettings.providerType, endpointUrl: safeSettings.endpointUrl });
+      vocabStt.configure({ providerType: safeSettings.providerType, endpointUrl: safeSettings.endpointUrl });
+
+      syncSettingsUI();
+      renderHistory();
+      renderSavedVocab();
+      renderSavedPatterns();
+    } catch (err) {
+      console.error('Lỗi cập nhật UI sau khi đồng bộ:', err);
+    }
   },
   onAuthChange: (user) => {
-    if (user) {
-      const label = user.displayName || user.email || 'Tài khoản';
-      els.btnAuth.textContent = `Đăng xuất (${label.split(' ')[0]})`;
-      els.btnSyncNow.classList.remove('hidden');
-    } else {
-      els.btnAuth.textContent = 'Đăng nhập Google';
-      els.btnSyncNow.classList.add('hidden');
+    try {
+      if (user) {
+        const label = user.displayName || user.email || 'Tài khoản';
+        els.btnAuth.textContent = `Đăng xuất (${label.split(' ')[0]})`;
+        els.btnSyncNow.classList.remove('hidden');
+      } else {
+        els.btnAuth.textContent = 'Đăng nhập Google';
+        els.btnSyncNow.classList.add('hidden');
+      }
+    } catch (err) {
+      console.error('onAuthChange error:', err);
     }
   },
   onStatusChange: (status, text) => {
-    els.syncStatusBadge.textContent = text;
-    els.syncStatusBadge.className = `badge ${
-      status === 'synced' ? 'badge-success' : 'badge-neutral'
-    }`;
+    try {
+      els.syncStatusBadge.textContent = text || 'Offline';
+      els.syncStatusBadge.className = `badge ${
+        status === 'synced' ? 'badge-success' : 'badge-neutral'
+      }`;
+    } catch (err) {
+      console.error('onStatusChange error:', err);
+    }
   },
 });
 
@@ -1238,17 +1255,24 @@ els.btnSyncNow.addEventListener('click', () => {
   syncEngine.syncNow();
 });
 
-// Init
-if ('speechSynthesis' in window) {
-  window.speechSynthesis.getVoices();
-  window.speechSynthesis.addEventListener('voiceschanged', refreshChineseVoicesUI);
+// Init: always render app shell first before async auth/cloud sync
+try {
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.getVoices();
+    window.speechSynthesis.addEventListener('voiceschanged', refreshChineseVoicesUI);
+  }
+  populateSamples();
+  renderHistory();
+  syncSettingsUI();
+  updateNavCounts();
+  switchTab(getTabFromHash());
+} catch (err) {
+  console.error('App shell init error:', err);
 }
-populateSamples();
-renderHistory();
-syncSettingsUI();
-updateNavCounts();
-switchTab(getTabFromHash());
-syncEngine.init();
+
+syncEngine.init().catch((err) => {
+  console.error('SyncEngine init error:', err);
+});
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

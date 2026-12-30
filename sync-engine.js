@@ -7,16 +7,20 @@ const FIREBASE_VERSION = '10.14.1';
 const MAX_HISTORY = 20;
 
 function itemTimestamp(item) {
-  return Number(item?.updatedAt ?? item?.ts ?? 0);
+  return Number(item?.updatedAt ?? item?.ts ?? 0) || 0;
+}
+
+function safeArray(val) {
+  return Array.isArray(val) ? val.filter((x) => x && typeof x === 'object') : [];
 }
 
 function mergeByKey(localList, remoteList, keyFn, extraMergeFn = null) {
   const map = new Map();
-  for (const item of remoteList || []) {
+  for (const item of safeArray(remoteList)) {
     const k = keyFn(item);
     if (k) map.set(k, item);
   }
-  for (const item of localList || []) {
+  for (const item of safeArray(localList)) {
     const k = keyFn(item);
     if (!k) continue;
     const existing = map.get(k);
@@ -88,13 +92,24 @@ export class SyncEngine {
       this.sdk = { authMod, fsMod };
       this.configured = true;
 
+      // Safely resolve any pending mobile OAuth redirect result without blocking UI
+      try {
+        await authMod.getRedirectResult(this.auth);
+      } catch (redirectErr) {
+        this.onStatusChange('offline', `Offline (${redirectErr?.code || 'redirect'})`);
+      }
+
       authMod.onAuthStateChanged(this.auth, async (user) => {
-        this.user = user;
-        this.onAuthChange(user);
-        if (user) {
-          await this.syncNow();
-        } else {
-          this.onStatusChange('offline', 'Offline');
+        try {
+          this.user = user || null;
+          this.onAuthChange(this.user);
+          if (this.user) {
+            await this.syncNow();
+          } else {
+            this.onStatusChange('offline', 'Offline');
+          }
+        } catch (err) {
+          this.onStatusChange('error', `Lỗi đồng bộ: ${err?.message || 'unknown'}`);
         }
       });
       return true;
@@ -180,43 +195,48 @@ export class SyncEngine {
 
       const now = Date.now();
 
-      // 1. Merge vocab (keep active + tombstoned items by updatedAt, filter deleted for UI)
+      // 1. Merge vocab (keep active + tombstoned items by updatedAt)
       const mergedVocabAll = mergeByKey(
-        local.vocab,
-        remoteVocab.items || [],
+        local?.vocab,
+        remoteVocab?.items,
         (x) => x.id
       );
 
       // 2. Merge patterns (keep passed=true if passed on either device)
       const mergedPatterns = mergeByKey(
-        local.patterns,
-        remotePatterns.items || [],
+        local?.patterns,
+        remotePatterns?.items,
         (x) => x.key,
         (a, b, winner) => ({ ...winner, passed: Boolean(a.passed || b.passed) })
       );
 
       // 3. Merge history (dedupe by ts+target+spoken, keep latest 20)
       const mergedHistory = mergeByKey(
-        local.history,
-        remoteHistory.items || [],
-        (x) => `${x.ts}_${x.target || ''}_${x.spoken || ''}`
+        local?.history,
+        remoteHistory?.items,
+        (x) => `${x.ts || 0}_${x.target || ''}_${x.spoken || ''}`
       ).slice(0, MAX_HISTORY);
 
       // 4. Merge settings by updatedAt
-      const localSettingsUpdated = Number(local.settings?.updatedAt || 0);
-      const remoteSettingsUpdated = Number(remoteSettings.updatedAt || 0);
+      const localSettings = local?.settings && typeof local.settings === 'object' ? local.settings : {};
+      const localSettingsUpdated = Number(localSettings.updatedAt || 0);
+      const remoteSettingsUpdated = Number(remoteSettings?.updatedAt || 0);
       const mergedSettings =
-        remoteSettings.value && remoteSettingsUpdated > localSettingsUpdated
-          ? { ...remoteSettings.value, updatedAt: remoteSettingsUpdated }
-          : { ...local.settings, updatedAt: localSettingsUpdated || now };
+        remoteSettings?.value && typeof remoteSettings.value === 'object' && remoteSettingsUpdated > localSettingsUpdated
+          ? { ...localSettings, ...remoteSettings.value, updatedAt: remoteSettingsUpdated }
+          : { ...localSettings, updatedAt: localSettingsUpdated || now };
 
       // Apply merged state locally first (offline cache)
-      this.applyMergedState({
-        vocab: mergedVocabAll,
-        patterns: mergedPatterns,
-        history: mergedHistory,
-        settings: mergedSettings,
-      });
+      try {
+        this.applyMergedState({
+          vocab: mergedVocabAll,
+          patterns: mergedPatterns,
+          history: mergedHistory,
+          settings: mergedSettings,
+        });
+      } catch (applyErr) {
+        console.error('applyMergedState error:', applyErr);
+      }
 
       // Write merged state back to Firestore
       await Promise.all([
