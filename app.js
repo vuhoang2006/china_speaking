@@ -1,6 +1,7 @@
 import { STTEngine } from './stt-engine.js';
 import { TTSEngine, getChineseVoices, isNaturalVoice } from './tts-engine.js';
 import { analyzeSpeechLocal, analyzeSpeechWithApi, toPinyin } from './pinyin-analyzer.js';
+import { segmentAndAnalyzeVocab, detectGrammarPatterns, getPatternByKey } from './chinese-knowledge.js';
 
 const SAMPLES = [
   { hanzi: '你好，请问洗手间在哪里？', meaning: 'Xin chào, cho hỏi nhà vệ sinh ở đâu ạ?' },
@@ -15,6 +16,8 @@ const SAMPLES = [
 
 const HISTORY_KEY = 'cn_speaking_history_v1';
 const SETTINGS_KEY = 'cn_speaking_settings_v1';
+const VOCAB_KEY = 'cn_speaking_vocab_v1';
+const PATTERNS_KEY = 'cn_speaking_patterns_v1';
 const MAX_HISTORY = 20;
 
 const DEFAULT_SETTINGS = {
@@ -28,6 +31,15 @@ const DEFAULT_SETTINGS = {
 };
 
 const els = {
+  // Tabs & Views
+  tabLinks: document.querySelectorAll('.tab-link'),
+  navVocabCount: document.getElementById('nav-vocab-count'),
+  navPatternCount: document.getElementById('nav-pattern-count'),
+  viewPractice: document.getElementById('view-practice'),
+  viewVocab: document.getElementById('view-vocab'),
+  viewPatterns: document.getElementById('view-patterns'),
+
+  // Practice View
   sampleSelect: document.getElementById('sample-select'),
   btnRandom: document.getElementById('btn-random'),
   btnSpeed: document.getElementById('btn-speed'),
@@ -60,27 +72,72 @@ const els = {
   suggestionPinyin: document.getElementById('suggestion-pinyin'),
   btnTtsSuggestion: document.getElementById('btn-tts-suggestion'),
 
+  mistakesSaveSection: document.getElementById('mistakes-save-section'),
+  mistakesSaveList: document.getElementById('mistakes-save-list'),
+  knowledgeCard: document.getElementById('knowledge-card'),
+  vocabAnalysisList: document.getElementById('vocab-analysis-list'),
+  patternAnalysisList: document.getElementById('pattern-analysis-list'),
+
   historyList: document.getElementById('history-list'),
   btnClearHistory: document.getElementById('btn-clear-history'),
 
+  // Vocab Review View
+  vocabFilterBtns: document.querySelectorAll('[data-vocab-filter]'),
+  btnExportVocab: document.getElementById('btn-export-vocab'),
+  btnImportVocab: document.getElementById('btn-import-vocab'),
+  inputImportVocab: document.getElementById('input-import-vocab'),
+  savedVocabList: document.getElementById('saved-vocab-list'),
+  vocabPracticePanel: document.getElementById('vocab-practice-panel'),
+  vpKindBadge: document.getElementById('vp-kind-badge'),
+  vpHanzi: document.getElementById('vp-hanzi'),
+  vpPinyin: document.getElementById('vp-pinyin'),
+  vpNote: document.getElementById('vp-note'),
+  btnVpTts: document.getElementById('btn-vp-tts'),
+  btnVpMastered: document.getElementById('btn-vp-mastered'),
+  btnVpDelete: document.getElementById('btn-vp-delete'),
+  btnVpMic: document.getElementById('btn-vp-mic'),
+  vpMicLabel: document.getElementById('vp-mic-label'),
+  vpMicHint: document.getElementById('vp-mic-hint'),
+  vpLiveBox: document.getElementById('vp-live-box'),
+  vpLiveText: document.getElementById('vp-live-text'),
+  vpResultBox: document.getElementById('vp-result-box'),
+  vpSpoken: document.getElementById('vp-spoken'),
+  vpSpokenPy: document.getElementById('vp-spoken-py'),
+  vpScore: document.getElementById('vp-score'),
+  vpFeedback: document.getElementById('vp-feedback'),
+
+  // Patterns View
+  savedPatternsList: document.getElementById('saved-patterns-list'),
+  patternDetailPanel: document.getElementById('pattern-detail-panel'),
+  pdStatusBadge: document.getElementById('pd-status-badge'),
+  pdName: document.getElementById('pd-name'),
+  btnPdDelete: document.getElementById('btn-pd-delete'),
+  pdFormula: document.getElementById('pd-formula'),
+  pdExplanation: document.getElementById('pd-explanation'),
+  pdExample: document.getElementById('pd-example'),
+  pdExamplePy: document.getElementById('pd-example-py'),
+  btnPdTts: document.getElementById('btn-pd-tts'),
+  pdTestInput: document.getElementById('pd-test-input'),
+  btnPdCheck: document.getElementById('btn-pd-check'),
+  btnPdHint: document.getElementById('btn-pd-hint'),
+  pdHintBox: document.getElementById('pd-hint-box'),
+  pdFeedbackBox: document.getElementById('pd-feedback-box'),
+
+  // Settings Modal
   btnSettings: document.getElementById('btn-settings'),
   settingsDialog: document.getElementById('settings-dialog'),
   btnCloseSettings: document.getElementById('btn-close-settings'),
-
   ttsProviderSelect: document.getElementById('tts-provider-select'),
   ttsVoiceField: document.getElementById('tts-voice-field'),
   ttsVoiceSelect: document.getElementById('tts-voice-select'),
   ttsUrlField: document.getElementById('tts-url-field'),
   ttsEndpointInput: document.getElementById('tts-endpoint-input'),
-
   sttProviderSelect: document.getElementById('stt-provider-select'),
   backendUrlField: document.getElementById('backend-url-field'),
   sttEndpointInput: document.getElementById('stt-endpoint-input'),
-
   gradingModeSelect: document.getElementById('grading-mode-select'),
   gradingUrlField: document.getElementById('grading-url-field'),
   gradingEndpointInput: document.getElementById('grading-endpoint-input'),
-
   btnSaveSettings: document.getElementById('btn-save-settings'),
 };
 
@@ -89,12 +146,22 @@ let timerInterval = null;
 let recordSeconds = 0;
 let activeTtsBtn = null;
 
-function loadSettings() {
+let currentVocabFilter = 'all';
+let selectedVocabId = null;
+let selectedPatternKey = null;
+let currentHintLevel = 0;
+
+// --- Storage Helpers ---
+function loadJson(key, fallback) {
   try {
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}) };
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return fallback;
   }
+}
+
+function loadSettings() {
+  return { ...DEFAULT_SETTINGS, ...(loadJson(SETTINGS_KEY, {}) || {}) };
 }
 
 function saveSettings(settings) {
@@ -102,17 +169,37 @@ function saveSettings(settings) {
 }
 
 function loadHistory() {
-  try {
-    return JSON.parse(localStorage.getItem(HISTORY_KEY)) || [];
-  } catch {
-    return [];
-  }
+  return loadJson(HISTORY_KEY, []);
 }
 
 function saveHistory(items) {
   localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, MAX_HISTORY)));
 }
 
+function loadVocab() {
+  return loadJson(VOCAB_KEY, []);
+}
+
+function saveVocab(items) {
+  localStorage.setItem(VOCAB_KEY, JSON.stringify(items));
+  updateNavCounts();
+}
+
+function loadPatterns() {
+  return loadJson(PATTERNS_KEY, []);
+}
+
+function savePatterns(items) {
+  localStorage.setItem(PATTERNS_KEY, JSON.stringify(items));
+  updateNavCounts();
+}
+
+function updateNavCounts() {
+  els.navVocabCount.textContent = String(loadVocab().length);
+  els.navPatternCount.textContent = String(loadPatterns().length);
+}
+
+// --- UI Helpers ---
 function scoreClass(score) {
   if (score === null || score === undefined) return '';
   if (score >= 85) return 'score-good';
@@ -141,7 +228,7 @@ function stopTimer() {
   timerInterval = null;
 }
 
-// TTS Engine
+// --- TTS Engine ---
 const initialSettings = loadSettings();
 const tts = new TTSEngine({
   providerType: initialSettings.ttsProvider,
@@ -188,7 +275,6 @@ function refreshChineseVoicesUI() {
     }
   }
 
-  // Show warning if using browser TTS and only robotic/local voices exist
   if (s.ttsProvider === 'webspeech') {
     const chosen = voices.find((v) => v.voiceURI === els.ttsVoiceSelect.value) || voices[0];
     if (!voices.length) {
@@ -212,6 +298,33 @@ function speakChinese(text, triggerBtn = null) {
   tts.speak(text, ttsRate);
 }
 
+// --- Tab / Hash Navigation ---
+function getTabFromHash() {
+  const h = (window.location.hash || '#practice').replace('#', '');
+  return ['practice', 'vocab', 'patterns'].includes(h) ? h : 'practice';
+}
+
+function switchTab(tab) {
+  if (stt.isRecording()) stt.stop();
+  if (vocabStt.isRecording()) vocabStt.stop();
+
+  els.tabLinks.forEach((link) => {
+    link.classList.toggle('active', link.dataset.tab === tab);
+  });
+
+  els.viewPractice.classList.toggle('hidden', tab !== 'practice');
+  els.viewVocab.classList.toggle('hidden', tab !== 'vocab');
+  els.viewPatterns.classList.toggle('hidden', tab !== 'patterns');
+
+  if (tab === 'vocab') renderSavedVocab();
+  if (tab === 'patterns') renderSavedPatterns();
+}
+
+window.addEventListener('hashchange', () => {
+  switchTab(getTabFromHash());
+});
+
+// --- Practice View Logic ---
 function updateTargetDisplay(meaningText = '') {
   const text = els.targetInput.value.trim();
   els.targetPinyin.textContent = text ? toPinyin(text) : '';
@@ -240,6 +353,168 @@ function selectSample(index) {
   els.sampleSelect.value = String(index);
   els.targetInput.value = item.hanzi;
   updateTargetDisplay(item.meaning);
+}
+
+function toggleSavedVocabItem(item) {
+  const list = loadVocab();
+  const idx = list.findIndex((x) => x.id === item.id);
+  if (idx >= 0) {
+    list.splice(idx, 1);
+    saveVocab(list);
+    return false;
+  }
+  list.unshift({
+    id: item.id,
+    kind: item.kind,
+    hanzi: item.hanzi,
+    pinyin: item.pinyin || toPinyin(item.hanzi),
+    note: item.note || '',
+    mastered: false,
+    ts: Date.now(),
+  });
+  saveVocab(list);
+  return true;
+}
+
+function isVocabSaved(id) {
+  return loadVocab().some((x) => x.id === id);
+}
+
+function toggleSavedPattern(pattern) {
+  const list = loadPatterns();
+  const idx = list.findIndex((p) => p.key === pattern.key);
+  if (idx >= 0) {
+    list.splice(idx, 1);
+    savePatterns(list);
+    return false;
+  }
+  list.unshift({ key: pattern.key, passed: false, ts: Date.now() });
+  savePatterns(list);
+  return true;
+}
+
+function autoCollectPatterns(target, spoken) {
+  const detected = [
+    ...detectGrammarPatterns(target),
+    ...detectGrammarPatterns(spoken),
+  ];
+  if (!detected.length) return;
+
+  const list = loadPatterns();
+  let changed = false;
+  for (const p of detected) {
+    if (!list.some((item) => item.key === p.key)) {
+      list.unshift({ key: p.key, passed: false, ts: Date.now() });
+      changed = true;
+    }
+  }
+  if (changed) savePatterns(list);
+}
+
+function renderKnowledgeBreakdown(target, mistakeItems) {
+  // 1. Discrete Mistakes with quick-save toggle
+  els.mistakesSaveList.innerHTML = '';
+  if (mistakeItems && mistakeItems.length) {
+    els.mistakesSaveSection.classList.remove('hidden');
+    mistakeItems.forEach((m) => {
+      const row = document.createElement('div');
+      row.className = 'save-row';
+
+      const main = document.createElement('div');
+      main.className = 'save-row-main';
+      main.innerHTML = `<p class="save-row-title">${m.hanzi} <span class="vocab-chip-py">${m.pinyin}</span></p><p class="save-row-sub">${m.note}</p>`;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const saved = isVocabSaved(m.id);
+      btn.className = `btn btn-secondary btn-xs btn-save-toggle ${saved ? 'saved' : ''}`;
+      btn.textContent = saved ? 'Đã lưu ✓' : 'Lưu ôn lại';
+      btn.addEventListener('click', () => {
+        const nowSaved = toggleSavedVocabItem(m);
+        btn.classList.toggle('saved', nowSaved);
+        btn.textContent = nowSaved ? 'Đã lưu ✓' : 'Lưu ôn lại';
+      });
+
+      row.append(main, btn);
+      els.mistakesSaveList.appendChild(row);
+    });
+  } else {
+    els.mistakesSaveSection.classList.add('hidden');
+  }
+
+  // 2. Vocabulary & Grammar Patterns in target sentence
+  const vocabItems = segmentAndAnalyzeVocab(target);
+  const patterns = detectGrammarPatterns(target);
+
+  if (!vocabItems.length && !patterns.length) {
+    els.knowledgeCard.classList.add('hidden');
+    return;
+  }
+
+  els.knowledgeCard.classList.remove('hidden');
+
+  els.vocabAnalysisList.innerHTML = '';
+  vocabItems.forEach((v) => {
+    const id = `vocab_${v.hanzi}`;
+    const chip = document.createElement('div');
+    chip.className = 'vocab-chip';
+
+    const info = document.createElement('div');
+    info.innerHTML = `
+      <div class="vocab-chip-hanzi">${v.hanzi}</div>
+      <div class="vocab-chip-py">${v.pinyin}</div>
+      <div class="vocab-chip-meta">${v.pos} · ${v.meaning}</div>
+    `;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const saved = isVocabSaved(id);
+    btn.className = `btn btn-secondary btn-xs btn-save-toggle ${saved ? 'saved' : ''}`;
+    btn.textContent = saved ? 'Đã lưu ✓' : 'Lưu từ';
+    btn.addEventListener('click', () => {
+      const nowSaved = toggleSavedVocabItem({
+        id,
+        kind: 'vocab',
+        hanzi: v.hanzi,
+        pinyin: v.pinyin,
+        note: `${v.pos} · ${v.meaning}`,
+      });
+      btn.classList.toggle('saved', nowSaved);
+      btn.textContent = nowSaved ? 'Đã lưu ✓' : 'Lưu từ';
+    });
+
+    chip.append(info, btn);
+    els.vocabAnalysisList.appendChild(chip);
+  });
+
+  els.patternAnalysisList.innerHTML = '';
+  if (!patterns.length) {
+    els.patternAnalysisList.innerHTML = '<p class="empty-state">Câu ngắn đơn giản (chưa có cấu trúc đặc biệt).</p>';
+  } else {
+    const savedList = loadPatterns();
+    patterns.forEach((p) => {
+      const row = document.createElement('div');
+      row.className = 'save-row';
+
+      const main = document.createElement('div');
+      main.className = 'save-row-main';
+      main.innerHTML = `<p class="save-row-title">${p.name}</p><p class="save-row-sub">${p.formula}</p>`;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isSaved = savedList.some((s) => s.key === p.key);
+      btn.className = `btn btn-secondary btn-xs btn-save-toggle ${isSaved ? 'saved' : ''}`;
+      btn.textContent = isSaved ? 'Đã lưu ✓' : 'Lưu cấu trúc';
+      btn.addEventListener('click', () => {
+        const nowSaved = toggleSavedPattern(p);
+        btn.classList.toggle('saved', nowSaved);
+        btn.textContent = nowSaved ? 'Đã lưu ✓' : 'Lưu cấu trúc';
+      });
+
+      row.append(main, btn);
+      els.patternAnalysisList.appendChild(row);
+    });
+  }
 }
 
 function renderHistory() {
@@ -284,18 +559,18 @@ function renderHistory() {
       els.sampleSelect.value = foundIdx >= 0 ? String(foundIdx) : 'custom';
       updateTargetDisplay(foundIdx >= 0 ? SAMPLES[foundIdx].meaning : '');
       els.resultCard.classList.add('hidden');
+      els.knowledgeCard.classList.add('hidden');
     });
 
     els.historyList.appendChild(row);
   });
 }
 
-function renderAnalysis(result) {
+function renderAnalysis(result, target) {
   els.resultCard.classList.remove('hidden');
   els.btnRetry.disabled = false;
 
   els.analysisModeBadge.textContent = result.mode === 'api' ? 'Chấm bằng AI / API' : 'Ước lượng cục bộ';
-
   els.spokenHanzi.textContent = result.spokenRaw || '(Không nhận được chữ)';
   els.spokenPinyin.textContent = result.spokenPinyin || '';
 
@@ -316,7 +591,6 @@ function renderAnalysis(result) {
     result.meaningTone === 'good' ? 'score-good' : result.meaningTone === 'mid' ? 'score-mid' : 'score-low'
   }`;
 
-  // Diff tokens
   els.diffRow.innerHTML = '';
   result.diffTokens.forEach((tok) => {
     const span = document.createElement('span');
@@ -336,7 +610,6 @@ function renderAnalysis(result) {
     els.diffRow.appendChild(span);
   });
 
-  // Issues list
   els.issuesList.innerHTML = '';
   if (result.issues.length) {
     result.issues.forEach((issue) => {
@@ -350,7 +623,6 @@ function renderAnalysis(result) {
     els.issuesList.appendChild(li);
   }
 
-  // Suggestion
   if (result.suggestion) {
     els.suggestionBox.classList.remove('hidden');
     els.suggestionHanzi.textContent = result.suggestion;
@@ -358,9 +630,12 @@ function renderAnalysis(result) {
   } else {
     els.suggestionBox.classList.add('hidden');
   }
+
+  autoCollectPatterns(target, result.spokenRaw);
+  renderKnowledgeBreakdown(target, result.mistakeItems || []);
 }
 
-// STT Engine setup
+// --- Primary STT Engine ---
 const stt = new STTEngine({
   providerType: initialSettings.providerType,
   endpointUrl: initialSettings.endpointUrl,
@@ -393,7 +668,7 @@ const stt = new STTEngine({
       analysis = analyzeSpeechLocal(target, finalText);
     }
 
-    renderAnalysis(analysis);
+    renderAnalysis(analysis, target);
 
     if (finalText) {
       const history = loadHistory();
@@ -438,6 +713,183 @@ const stt = new STTEngine({
   },
 });
 
+// --- Vocab Review View & Dedicated Mic ---
+const vocabStt = new STTEngine({
+  providerType: initialSettings.providerType,
+  endpointUrl: initialSettings.endpointUrl,
+  onInterim: (text) => {
+    els.vpLiveBox.classList.remove('hidden');
+    els.vpLiveText.textContent = text || 'Đang lắng nghe...';
+  },
+  onFinal: async (finalText, audioBlob = null) => {
+    els.vpLiveBox.classList.add('hidden');
+    const item = loadVocab().find((x) => x.id === selectedVocabId);
+    if (!item) return;
+
+    const s = loadSettings();
+    let result;
+    if (s.gradingMode === 'api' && s.gradingEndpointUrl) {
+      try {
+        result = await analyzeSpeechWithApi({
+          endpointUrl: s.gradingEndpointUrl,
+          targetRaw: item.hanzi,
+          spokenRaw: finalText,
+          audioBlob,
+        });
+      } catch {
+        result = analyzeSpeechLocal(item.hanzi, finalText);
+      }
+    } else {
+      result = analyzeSpeechLocal(item.hanzi, finalText);
+    }
+
+    els.vpResultBox.classList.remove('hidden');
+    els.vpSpoken.textContent = result.spokenRaw || '(Không rõ)';
+    els.vpSpokenPy.textContent = result.spokenPinyin || '';
+    els.vpScore.textContent = `${result.phoneticScore}%`;
+    els.vpScore.className = `metric-value ${scoreClass(result.phoneticScore)}`;
+    els.vpFeedback.textContent = result.issues.length
+      ? result.issues.join(' ')
+      : 'Phát âm chuẩn! Bạn có thể bấm "Đã thuộc".';
+  },
+  onError: (msg) => {
+    els.vpLiveBox.classList.add('hidden');
+    els.vpMicHint.textContent = msg;
+  },
+  onStateChange: (state) => {
+    if (state === 'recording') {
+      els.btnVpMic.classList.add('recording');
+      els.btnVpMic.setAttribute('aria-pressed', 'true');
+      els.vpMicLabel.textContent = 'Đang nghe · Bấm để dừng';
+      els.vpLiveBox.classList.remove('hidden');
+      els.vpLiveText.textContent = 'Đang lắng nghe...';
+    } else {
+      els.btnVpMic.classList.remove('recording');
+      els.btnVpMic.setAttribute('aria-pressed', 'false');
+      els.vpMicLabel.textContent = 'Bấm để đọc lại';
+    }
+  },
+});
+
+function renderSavedVocab() {
+  const all = loadVocab();
+  const filtered = all.filter((item) => currentVocabFilter === 'all' || item.kind === currentVocabFilter);
+
+  if (!filtered.length) {
+    els.savedVocabList.innerHTML = '<p class="empty-state">Chưa có mục nào trong bộ lọc này.</p>';
+    els.vocabPracticePanel.classList.add('hidden');
+    return;
+  }
+
+  els.savedVocabList.innerHTML = '';
+  filtered.forEach((item) => {
+    const card = document.createElement('div');
+    card.className = `saved-item-card ${item.id === selectedVocabId ? 'selected' : ''} ${item.mastered ? 'mastered' : ''}`;
+
+    const left = document.createElement('div');
+    left.className = 'save-row-main';
+    left.innerHTML = `
+      <p class="save-row-title">${item.hanzi} <span class="vocab-chip-py">${item.pinyin}</span></p>
+      <p class="save-row-sub">${item.note || ''}</p>
+    `;
+
+    const right = document.createElement('div');
+    right.className = 'history-scores';
+    const kindBadge = item.kind === 'mistake' ? 'Từ sai' : 'Từ vựng';
+    right.innerHTML = `
+      <span class="badge ${item.mastered ? 'badge-success' : 'badge-neutral'}">${item.mastered ? 'Đã thuộc' : kindBadge}</span>
+    `;
+
+    card.append(left, right);
+    card.addEventListener('click', () => selectVocabItem(item.id));
+    els.savedVocabList.appendChild(card);
+  });
+
+  if (selectedVocabId && filtered.some((x) => x.id === selectedVocabId)) {
+    selectVocabItem(selectedVocabId, false);
+  }
+}
+
+function selectVocabItem(id, rerenderList = true) {
+  const item = loadVocab().find((x) => x.id === id);
+  if (!item) {
+    els.vocabPracticePanel.classList.add('hidden');
+    return;
+  }
+  selectedVocabId = id;
+  if (rerenderList) renderSavedVocab();
+
+  els.vocabPracticePanel.classList.remove('hidden');
+  els.vpResultBox.classList.add('hidden');
+  els.vpKindBadge.textContent = item.kind === 'mistake' ? 'Từ sai cần ôn' : 'Từ vựng đã lưu';
+  els.vpHanzi.textContent = item.hanzi;
+  els.vpPinyin.textContent = item.pinyin;
+  els.vpNote.textContent = item.note || '';
+  els.btnVpMastered.textContent = item.mastered ? 'Bỏ đã thuộc' : 'Đã thuộc';
+}
+
+// --- Patterns View & Self-Test ---
+function renderSavedPatterns() {
+  const saved = loadPatterns();
+  if (!saved.length) {
+    els.savedPatternsList.innerHTML = '<p class="empty-state">Chưa có cấu trúc nào. Hãy luyện nói hoặc lưu từ mục phân tích câu mẫu.</p>';
+    els.patternDetailPanel.classList.add('hidden');
+    return;
+  }
+
+  els.savedPatternsList.innerHTML = '';
+  saved.forEach((entry) => {
+    const def = getPatternByKey(entry.key);
+    if (!def) return;
+
+    const card = document.createElement('div');
+    card.className = `saved-item-card ${entry.key === selectedPatternKey ? 'selected' : ''}`;
+
+    const left = document.createElement('div');
+    left.className = 'save-row-main';
+    left.innerHTML = `<p class="save-row-title">${def.name}</p><p class="save-row-sub">${def.formula}</p>`;
+
+    const right = document.createElement('span');
+    right.className = `badge ${entry.passed ? 'badge-success' : 'badge-neutral'}`;
+    right.textContent = entry.passed ? 'Đã đạt' : 'Chưa đạt';
+
+    card.append(left, right);
+    card.addEventListener('click', () => selectPattern(entry.key));
+    els.savedPatternsList.appendChild(card);
+  });
+
+  if (selectedPatternKey && saved.some((x) => x.key === selectedPatternKey)) {
+    selectPattern(selectedPatternKey, false);
+  }
+}
+
+function selectPattern(key, rerenderList = true) {
+  const saved = loadPatterns().find((x) => x.key === key);
+  const def = getPatternByKey(key);
+  if (!saved || !def) {
+    els.patternDetailPanel.classList.add('hidden');
+    return;
+  }
+
+  selectedPatternKey = key;
+  currentHintLevel = 0;
+  if (rerenderList) renderSavedPatterns();
+
+  els.patternDetailPanel.classList.remove('hidden');
+  els.pdStatusBadge.className = `badge ${saved.passed ? 'badge-success' : 'badge-neutral'}`;
+  els.pdStatusBadge.textContent = saved.passed ? 'Đã đạt' : 'Chưa đạt';
+  els.pdName.textContent = def.name;
+  els.pdFormula.textContent = def.formula;
+  els.pdExplanation.textContent = def.explanation;
+  els.pdExample.textContent = def.example;
+  els.pdExamplePy.textContent = toPinyin(def.example);
+
+  els.pdTestInput.value = '';
+  els.pdHintBox.classList.add('hidden');
+  els.pdFeedbackBox.classList.add('hidden');
+}
+
+// --- Settings UI ---
 function toggleSettingsFields() {
   const isTtsApi = els.ttsProviderSelect.value === 'api';
   els.ttsVoiceField.classList.toggle('hidden', isTtsApi);
@@ -453,13 +905,10 @@ function toggleSettingsFields() {
 function syncSettingsUI() {
   const s = loadSettings();
   els.sttBadge.textContent = s.providerType === 'mediarecorder' ? 'MediaRecorder' : 'Web Speech';
-
   els.ttsProviderSelect.value = s.ttsProvider;
   els.ttsEndpointInput.value = s.ttsEndpointUrl || '';
-
   els.sttProviderSelect.value = s.providerType;
   els.sttEndpointInput.value = s.endpointUrl || '';
-
   els.gradingModeSelect.value = s.gradingMode;
   els.gradingEndpointInput.value = s.gradingEndpointUrl || '';
 
@@ -467,7 +916,7 @@ function syncSettingsUI() {
   toggleSettingsFields();
 }
 
-// Event Listeners
+// --- Event Listeners ---
 els.sampleSelect.addEventListener('change', (e) => {
   if (e.target.value === 'custom') {
     els.targetInput.value = '';
@@ -477,6 +926,7 @@ els.sampleSelect.addEventListener('change', (e) => {
     selectSample(Number(e.target.value));
   }
   els.resultCard.classList.add('hidden');
+  els.knowledgeCard.classList.add('hidden');
 });
 
 els.btnRandom.addEventListener('click', () => {
@@ -487,6 +937,7 @@ els.btnRandom.addEventListener('click', () => {
   }
   selectSample(next);
   els.resultCard.classList.add('hidden');
+  els.knowledgeCard.classList.add('hidden');
 });
 
 els.targetInput.addEventListener('input', () => {
@@ -502,29 +953,24 @@ els.btnSpeed.addEventListener('click', () => {
   tts.configure({ rate: ttsRate });
 });
 
-els.btnTts.addEventListener('click', () => {
-  speakChinese(els.targetInput.value.trim(), els.btnTts);
-});
-
-els.btnTtsSuggestion.addEventListener('click', () => {
-  speakChinese(els.suggestionHanzi.textContent.trim(), els.btnTtsSuggestion);
-});
+els.btnTts.addEventListener('click', () => speakChinese(els.targetInput.value.trim(), els.btnTts));
+els.btnTtsSuggestion.addEventListener('click', () => speakChinese(els.suggestionHanzi.textContent.trim(), els.btnTtsSuggestion));
 
 els.btnMic.addEventListener('click', () => {
   if (stt.isRecording()) {
     stt.stop();
   } else {
     els.resultCard.classList.add('hidden');
+    els.knowledgeCard.classList.add('hidden');
     stt.start();
   }
 });
 
 els.btnRetry.addEventListener('click', () => {
   els.resultCard.classList.add('hidden');
+  els.knowledgeCard.classList.add('hidden');
   els.liveTranscript.textContent = '';
-  if (!stt.isRecording()) {
-    stt.start();
-  }
+  if (!stt.isRecording()) stt.start();
 });
 
 els.btnClearHistory.addEventListener('click', () => {
@@ -532,15 +978,135 @@ els.btnClearHistory.addEventListener('click', () => {
   renderHistory();
 });
 
+// Vocab Review Listeners
+els.vocabFilterBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    currentVocabFilter = btn.dataset.vocabFilter;
+    els.vocabFilterBtns.forEach((b) => b.classList.toggle('active', b === btn));
+    renderSavedVocab();
+  });
+});
+
+els.btnVpTts.addEventListener('click', () => speakChinese(els.vpHanzi.textContent.trim(), els.btnVpTts));
+
+els.btnVpMastered.addEventListener('click', () => {
+  const list = loadVocab();
+  const item = list.find((x) => x.id === selectedVocabId);
+  if (!item) return;
+  item.mastered = !item.mastered;
+  saveVocab(list);
+  selectVocabItem(item.id);
+});
+
+els.btnVpDelete.addEventListener('click', () => {
+  const list = loadVocab().filter((x) => x.id !== selectedVocabId);
+  saveVocab(list);
+  selectedVocabId = null;
+  els.vocabPracticePanel.classList.add('hidden');
+  renderSavedVocab();
+});
+
+els.btnVpMic.addEventListener('click', () => {
+  if (vocabStt.isRecording()) {
+    vocabStt.stop();
+  } else {
+    els.vpResultBox.classList.add('hidden');
+    vocabStt.start();
+  }
+});
+
+els.btnExportVocab.addEventListener('click', () => {
+  const data = JSON.stringify(loadVocab(), null, 2);
+  const blob = new Blob([data], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'cn-vocab-backup.json';
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+els.btnImportVocab.addEventListener('click', () => els.inputImportVocab.click());
+els.inputImportVocab.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const imported = JSON.parse(await file.text());
+    if (Array.isArray(imported)) {
+      const current = loadVocab();
+      const ids = new Set(current.map((x) => x.id));
+      for (const item of imported) {
+        if (item && item.hanzi && !ids.has(item.id)) {
+          current.push(item);
+          ids.add(item.id);
+        }
+      }
+      saveVocab(current);
+      renderSavedVocab();
+    }
+  } catch {
+    // Ignore invalid JSON
+  }
+  e.target.value = '';
+});
+
+// Patterns Listeners
+els.btnPdTts.addEventListener('click', () => speakChinese(els.pdExample.textContent.trim(), els.btnPdTts));
+
+els.btnPdDelete.addEventListener('click', () => {
+  const list = loadPatterns().filter((x) => x.key !== selectedPatternKey);
+  savePatterns(list);
+  selectedPatternKey = null;
+  els.patternDetailPanel.classList.add('hidden');
+  renderSavedPatterns();
+});
+
+els.btnPdCheck.addEventListener('click', () => {
+  const def = getPatternByKey(selectedPatternKey);
+  if (!def) return;
+  const userText = els.pdTestInput.value.trim();
+
+  els.pdFeedbackBox.classList.remove('hidden', 'pass', 'fail');
+  if (!/[\u4e00-\u9fff]/.test(userText)) {
+    els.pdFeedbackBox.classList.add('fail');
+    els.pdFeedbackBox.textContent = 'Hãy tự gõ một câu tiếng Trung (chữ Hán) để kiểm tra.';
+    return;
+  }
+
+  const res = def.validate(userText);
+  if (res.ok) {
+    els.pdFeedbackBox.classList.add('pass');
+    els.pdFeedbackBox.textContent = `Đạt! Câu "${userText}" (${toPinyin(userText)}) dùng đúng cấu trúc ${def.name}.`;
+    const list = loadPatterns();
+    const entry = list.find((x) => x.key === selectedPatternKey);
+    if (entry) {
+      entry.passed = true;
+      savePatterns(list);
+      selectPattern(selectedPatternKey);
+      els.pdTestInput.value = userText;
+      els.pdFeedbackBox.classList.remove('hidden');
+    }
+  } else {
+    els.pdFeedbackBox.classList.add('fail');
+    els.pdFeedbackBox.innerHTML = `<strong>Chưa đạt — hãy tự sửa lại câu của bạn:</strong><ul>${res.errors.map((e) => `<li>${e}</li>`).join('')}</ul>`;
+  }
+});
+
+els.btnPdHint.addEventListener('click', () => {
+  const def = getPatternByKey(selectedPatternKey);
+  if (!def) return;
+  currentHintLevel = Math.min(2, currentHintLevel + 1);
+  els.pdHintBox.classList.remove('hidden');
+  const shownHints = def.hints.slice(0, currentHintLevel);
+  els.pdHintBox.innerHTML = shownHints.map((h, i) => `<div><strong>Gợi ý ${i + 1}:</strong> ${h}</div>`).join('');
+});
+
+// Settings Listeners
 els.btnSettings.addEventListener('click', () => {
   syncSettingsUI();
   els.settingsDialog.showModal();
 });
-
-els.btnCloseSettings.addEventListener('click', () => {
-  els.settingsDialog.close();
-});
-
+els.btnCloseSettings.addEventListener('click', () => els.settingsDialog.close());
 els.ttsProviderSelect.addEventListener('change', toggleSettingsFields);
 els.sttProviderSelect.addEventListener('change', toggleSettingsFields);
 els.gradingModeSelect.addEventListener('change', toggleSettingsFields);
@@ -562,10 +1128,8 @@ els.btnSaveSettings.addEventListener('click', () => {
     endpointUrl: nextSettings.ttsEndpointUrl,
     rate: ttsRate,
   });
-  stt.configure({
-    providerType: nextSettings.providerType,
-    endpointUrl: nextSettings.endpointUrl,
-  });
+  stt.configure({ providerType: nextSettings.providerType, endpointUrl: nextSettings.endpointUrl });
+  vocabStt.configure({ providerType: nextSettings.providerType, endpointUrl: nextSettings.endpointUrl });
   syncSettingsUI();
   els.settingsDialog.close();
 });
@@ -578,6 +1142,8 @@ if ('speechSynthesis' in window) {
 populateSamples();
 renderHistory();
 syncSettingsUI();
+updateNavCounts();
+switchTab(getTabFromHash());
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

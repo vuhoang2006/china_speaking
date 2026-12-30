@@ -198,6 +198,7 @@ export function analyzeSpeechLocal(targetRaw, spokenRaw) {
   const phoneticScore = Math.max(0, Math.min(100, Math.round((simSum / maxLen) * 100)));
 
   const issues = [];
+  const mistakeItems = [];
   const missingChars = [];
   const extraChars = [];
   const toneErrors = [];
@@ -210,14 +211,42 @@ export function analyzeSpeechLocal(targetRaw, spokenRaw) {
       if (tPart.plain && sPart.plain && tPart.plain === sPart.plain) {
         if (tPart.tone === sPart.tone) {
           homophones.push(`"${sPart.char}" (${sPart.toned}) → "${tPart.char}" (${tPart.toned}) [đồng âm khác chữ]`);
+          mistakeItems.push({
+            id: `wrong_${tPart.char}_${sPart.char}`,
+            kind: 'mistake',
+            hanzi: tPart.char,
+            pinyin: tPart.toned,
+            note: `Đồng âm khác chữ: nói "${sPart.char}" (${sPart.toned}) thay vì "${tPart.char}"`,
+          });
         } else {
           toneErrors.push(`"${sPart.char}" (thanh ${sPart.tone}: ${sPart.toned}) → "${tPart.char}" (thanh ${tPart.tone}: ${tPart.toned})`);
+          mistakeItems.push({
+            id: `tone_${tPart.char}`,
+            kind: 'mistake',
+            hanzi: tPart.char,
+            pinyin: tPart.toned,
+            note: `Lệch thanh điệu: đọc thành thanh ${sPart.tone} (${sPart.toned}), đúng là thanh ${tPart.tone}`,
+          });
         }
       } else {
         soundErrors.push(`"${sPart.char}" (${sPart.toned || '?'}) → "${tPart.char}" (${tPart.toned || '?'})`);
+        mistakeItems.push({
+          id: `sound_${tPart.char}`,
+          kind: 'mistake',
+          hanzi: tPart.char,
+          pinyin: tPart.toned,
+          note: `Lệch âm: nói "${sPart.char}" (${sPart.toned || '?'}) thay vì "${tPart.char}"`,
+        });
       }
     } else if (tok.type === 'missing') {
       missingChars.push(tok.char);
+      mistakeItems.push({
+        id: `miss_${tok.char}`,
+        kind: 'mistake',
+        hanzi: tok.char,
+        pinyin: tok.tPart?.toned || toPinyin(tok.char),
+        note: `Nói thiếu chữ "${tok.char}"`,
+      });
     } else if (tok.type === 'extra') {
       extraChars.push(tok.char);
     }
@@ -258,6 +287,15 @@ export function analyzeSpeechLocal(targetRaw, spokenRaw) {
 
   const needsSuggestion = phoneticScore < 100 || issues.length > 0;
 
+  const uniqueMistakes = [];
+  const seenMistakeIds = new Set();
+  for (const m of mistakeItems) {
+    if (!seenMistakeIds.has(m.id)) {
+      seenMistakeIds.add(m.id);
+      uniqueMistakes.push(m);
+    }
+  }
+
   return {
     mode: 'local',
     spokenRaw,
@@ -268,6 +306,7 @@ export function analyzeSpeechLocal(targetRaw, spokenRaw) {
     meaningTone,
     diffTokens: tokens,
     issues,
+    mistakeItems: uniqueMistakes,
     suggestion: needsSuggestion ? targetRaw.trim() : '',
     suggestionPinyin: needsSuggestion ? toPinyin(targetRaw) : '',
   };
@@ -321,6 +360,7 @@ export async function analyzeSpeechWithApi({ endpointUrl, targetRaw, spokenRaw, 
     meaningTone: data.meaningTone || localFallback.meaningTone,
     diffTokens: localFallback.diffTokens,
     issues: Array.isArray(data.issues) && data.issues.length ? data.issues : localFallback.issues,
+    mistakeItems: localFallback.mistakeItems,
     suggestion,
     suggestionPinyin: suggestion ? toPinyin(suggestion) : '',
   };
