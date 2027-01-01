@@ -5,8 +5,8 @@ import { segmentAndAnalyzeVocab, detectGrammarPatterns, getPatternByKey } from '
 import { SyncEngine } from './sync-engine.js';
 
 const SAMPLES = [
-  { hanzi: '你好，请问洗手间在哪里？', meaning: 'Xin chào, cho hỏi nhà vệ sinh ở đâu ạ?' },
-  { hanzi: '我想点一杯冰美式咖啡，谢谢。', meaning: 'Tôi muốn gọi một ly Americano đá, cảm ơn.' },
+  { hanzi: '你好， 我的名字是五黄英', meaning: 'Xin chào, tôi tên là Vũ Hoàng Anh ' },
+  { hanzi: '今天，我要在家学习中文', meaning: 'Hôm nay tôi muốn học tiếng Trung ở nhà.' },
   { hanzi: '这个多少钱？可以便宜一点吗？', meaning: 'Cái này bao nhiêu tiền? Có thể bớt chút không?' },
   { hanzi: '我今天有点忙，明天再联系你吧。', meaning: 'Hôm nay tôi hơi bận, ngày mai liên lạc lại với bạn nhé.' },
   { hanzi: '虽然汉语有点难，但是我觉得很有意思。', meaning: 'Tuy tiếng Trung hơi khó nhưng tôi thấy rất thú vị.' },
