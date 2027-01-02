@@ -30,6 +30,7 @@ const PATTERNS_KEY = 'cn_speaking_patterns_v1';
 const TOPICS_KEY = 'cn_speaking_topics_v1';
 const VOCAB_SORT_KEY = 'cn_speaking_vocab_sort_v1';
 const SEARCH_HISTORY_KEY = 'cn_speaking_search_history_v1';
+const THEME_KEY = 'cn_speaking_theme_v1';
 const MAX_HISTORY = 20;
 const MAX_SEARCH_HISTORY = 10;
 
@@ -48,6 +49,9 @@ const els = {
   syncStatusBadge: document.getElementById('sync-status-badge'),
   btnSyncNow: document.getElementById('btn-sync-now'),
   btnAuth: document.getElementById('btn-auth'),
+  btnTheme: document.getElementById('btn-theme'),
+  iconMoon: document.getElementById('icon-moon'),
+  iconSun: document.getElementById('icon-sun'),
 
   // Tabs & Views
   tabLinks: document.querySelectorAll('.tab-link'),
@@ -253,6 +257,24 @@ function savePatterns(items, { sync = true } = {}) {
 function updateNavCounts() {
   els.navVocabCount.textContent = String(loadVocab().length);
   els.navPatternCount.textContent = String(loadPatterns().length);
+}
+
+function getCurrentTheme() {
+  const saved = localStorage.getItem(THEME_KEY);
+  if (saved === 'dark' || saved === 'light') return saved;
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyTheme(theme) {
+  const resolved = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = resolved;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0b1120' : '#2563eb');
+  els.iconMoon?.classList.toggle('hidden', resolved === 'dark');
+  els.iconSun?.classList.toggle('hidden', resolved !== 'dark');
+  if (els.btnTheme) {
+    els.btnTheme.title = resolved === 'dark' ? 'Chuyển sang nền sáng' : 'Chuyển sang nền tối';
+  }
 }
 
 function toLocalDateStr(ts = Date.now()) {
@@ -1936,6 +1958,10 @@ const syncEngine = new SyncEngine({
       if (Array.isArray(safeSettings.vocabSearchHistory)) {
         localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(safeSettings.vocabSearchHistory.slice(0, MAX_SEARCH_HISTORY)));
       }
+      if (safeSettings.theme === 'dark' || safeSettings.theme === 'light') {
+        localStorage.setItem(THEME_KEY, safeSettings.theme);
+        applyTheme(safeSettings.theme);
+      }
 
       syncSettingsUI();
       renderHistory();
@@ -1987,8 +2013,17 @@ els.btnSyncNow.addEventListener('click', () => {
   syncEngine.syncNow();
 });
 
+els.btnTheme.addEventListener('click', () => {
+  const next = getCurrentTheme() === 'dark' ? 'light' : 'dark';
+  localStorage.setItem(THEME_KEY, next);
+  applyTheme(next);
+  const s = loadSettings();
+  saveSettings({ ...s, theme: next, updatedAt: Date.now() });
+});
+
 // Init: always render app shell first before async auth/cloud sync
 try {
+  applyTheme(getCurrentTheme());
   if ('speechSynthesis' in window) {
     window.speechSynthesis.getVoices();
     window.speechSynthesis.addEventListener('voiceschanged', refreshChineseVoicesUI);

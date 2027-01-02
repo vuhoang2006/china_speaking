@@ -18,6 +18,49 @@
   --radius: 14px;
   --radius-sm: 10px;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-subtle: #1e293b;
+  --border: #1f2937;
+  --border-strong: #334155;
+  --text: #f1f5f9;
+  --text-muted: #94a3b8;
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --accent-soft: rgba(59, 130, 246, 0.16);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.16);
+  --success: #4ade80;
+  --success-soft: rgba(74, 222, 128, 0.16);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.16);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+
+:root[data-theme="dark"] .btn-secondary {
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+:root[data-theme="dark"] .btn-secondary:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.28);
+}
+
+:root[data-theme="dark"] .btn-save-toggle.saved {
+  border-color: rgba(74, 222, 128, 0.35);
+}
+
+:root[data-theme="dark"] .suggestion-box {
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+:root[data-theme="dark"] .dialog {
+  background: var(--surface);
+  color: var(--text);
 }
 
 *,
