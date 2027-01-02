@@ -1136,6 +1136,195 @@ body {
   margin-top: 2px;
 }
 
+.webspeech-note {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* Vocab Search, TOC, History & Topic Sections */
+.vocab-nav-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (min-width: 720px) {
+  .vocab-nav-card {
+    position: sticky;
+    top: 10px;
+    z-index: 10;
+  }
+}
+
+.select-sm {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.select-xs {
+  padding: 3px 7px;
+  font-size: 11.5px;
+}
+
+.vocab-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vocab-search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-history-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.search-history-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.history-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.history-chip-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.history-chip-del {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.history-chip-del:hover {
+  color: var(--danger);
+}
+
+.toc-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.toc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.add-topic-row {
+  display: flex;
+  gap: 6px;
+}
+
+.add-topic-row .text-input {
+  flex: 1;
+  padding: 5px 9px;
+  font-size: 12.5px;
+}
+
+.vocab-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.toc-chip {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.toc-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.topic-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scroll-margin-top: 180px;
+}
+
+.topic-section + .topic-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.topic-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.topic-section-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.saved-item-card.search-hit {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.vp-badges-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 @media (max-width: 600px) {
   .metrics-row {
     grid-template-columns: 1fr 1fr;

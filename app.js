@@ -1,7 +1,15 @@
 import { STTEngine } from './stt-engine.js';
 import { TTSEngine, getChineseVoices, isNaturalVoice } from './tts-engine.js';
-import { analyzeSpeechLocal, analyzeSpeechWithApi, toPinyin } from './pinyin-analyzer.js';
-import { segmentAndAnalyzeVocab, detectGrammarPatterns, getPatternByKey, translateChineseToVi } from './chinese-knowledge.js';
+import { analyzeSpeechLocal, analyzeSpeechWithApi, toPinyin, stripToneMarks } from './pinyin-analyzer.js';
+import {
+  DEFAULT_TOPICS,
+  suggestTopicForVocab,
+  normalizeSearchText,
+  segmentAndAnalyzeVocab,
+  detectGrammarPatterns,
+  getPatternByKey,
+  translateChineseToVi,
+} from './chinese-knowledge.js';
 import { SyncEngine } from './sync-engine.js';
 
 const SAMPLES = [
@@ -19,7 +27,11 @@ const HISTORY_KEY = 'cn_speaking_history_v1';
 const SETTINGS_KEY = 'cn_speaking_settings_v1';
 const VOCAB_KEY = 'cn_speaking_vocab_v1';
 const PATTERNS_KEY = 'cn_speaking_patterns_v1';
+const TOPICS_KEY = 'cn_speaking_topics_v1';
+const VOCAB_SORT_KEY = 'cn_speaking_vocab_sort_v1';
+const SEARCH_HISTORY_KEY = 'cn_speaking_search_history_v1';
 const MAX_HISTORY = 20;
+const MAX_SEARCH_HISTORY = 10;
 
 const DEFAULT_SETTINGS = {
   ttsProvider: 'webspeech',
@@ -74,6 +86,7 @@ const els = {
   scoreMatch: document.getElementById('score-match'),
   scoreGrammar: document.getElementById('score-grammar'),
   scoreMeaning: document.getElementById('score-meaning'),
+  webSpeechNote: document.getElementById('webspeech-note'),
   diffRow: document.getElementById('diff-row'),
   issuesList: document.getElementById('issues-list'),
   suggestionBox: document.getElementById('suggestion-box'),
@@ -94,12 +107,24 @@ const els = {
 
   // Vocab Review View
   vocabFilterBtns: document.querySelectorAll('[data-vocab-filter]'),
+  vocabSortSelect: document.getElementById('vocab-sort-select'),
+  vocabSearchInput: document.getElementById('vocab-search-input'),
+  btnClearVocabSearch: document.getElementById('btn-clear-vocab-search'),
+  vocabSearchHistoryRow: document.getElementById('vocab-search-history-row'),
+  vocabSearchHistory: document.getElementById('vocab-search-history'),
+  btnClearSearchHistory: document.getElementById('btn-clear-search-history'),
+  btnToggleAddTopic: document.getElementById('btn-toggle-add-topic'),
+  addTopicRow: document.getElementById('add-topic-row'),
+  newTopicInput: document.getElementById('new-topic-input'),
+  btnSaveNewTopic: document.getElementById('btn-save-new-topic'),
+  vocabToc: document.getElementById('vocab-toc'),
   btnExportVocab: document.getElementById('btn-export-vocab'),
   btnImportVocab: document.getElementById('btn-import-vocab'),
   inputImportVocab: document.getElementById('input-import-vocab'),
   savedVocabList: document.getElementById('saved-vocab-list'),
   vocabPracticePanel: document.getElementById('vocab-practice-panel'),
   vpKindBadge: document.getElementById('vp-kind-badge'),
+  vpTopicSelect: document.getElementById('vp-topic-select'),
   vpHanzi: document.getElementById('vp-hanzi'),
   vpPinyin: document.getElementById('vp-pinyin'),
   vpNote: document.getElementById('vp-note'),
@@ -159,11 +184,15 @@ let recordSeconds = 0;
 let activeTtsBtn = null;
 
 let currentVocabFilter = 'all';
+let currentVocabSort = localStorage.getItem(VOCAB_SORT_KEY) || 'topic';
+let vocabSearchQuery = '';
+const expandedSearchTopics = new Set();
 let selectedVocabId = null;
 let selectedPatternKey = null;
 let currentHintLevel = 0;
 let translateTimer = null;
 let translateSeq = 0;
+let searchHistoryTimer = null;
 
 // --- Storage Helpers ---
 function loadJson(key, fallback) {
@@ -474,11 +503,17 @@ function toggleSavedVocabItem(item) {
     saveVocab(list);
     return false;
   }
+  const suggested = suggestTopicForVocab(item.hanzi, item.note, item.pos || '');
   const entry = {
     id: item.id,
     kind: item.kind,
     type: item.type || ([...(item.hanzi || '')].length > 1 ? 'compound' : 'single'),
     parts: Array.isArray(item.parts) ? item.parts : [],
+    topicId: item.topicId || suggested.topicId,
+    topicName: item.topicName || suggested.topicName,
+    wrongCount: item.kind === 'mistake' ? 1 : 0,
+    reviewCount: 0,
+    lastScore: null,
     hanzi: item.hanzi,
     pinyin: item.pinyin || toPinyin(item.hanzi),
     note: item.note || '',
@@ -635,6 +670,7 @@ function renderKnowledgeBreakdown(target, mistakeItems) {
         parts: v.parts,
         hanzi: v.hanzi,
         pinyin: v.pinyin,
+        pos: v.pos,
         note: `${v.pos} · ${v.meaning}`,
       });
       btn.classList.toggle('saved', nowSaved);
@@ -768,6 +804,14 @@ function renderAnalysis(result, target) {
   els.scoreMeaning.className = `metric-text ${
     result.meaningTone === 'good' ? 'score-good' : result.meaningTone === 'mid' ? 'score-mid' : 'score-low'
   }`;
+
+  if (result.webSpeechNote) {
+    els.webSpeechNote.textContent = result.webSpeechNote;
+    els.webSpeechNote.classList.remove('hidden');
+  } else {
+    els.webSpeechNote.textContent = '';
+    els.webSpeechNote.classList.add('hidden');
+  }
 
   els.diffRow.innerHTML = '';
   result.diffTokens.forEach((tok) => {
@@ -958,7 +1002,8 @@ const vocabStt = new STTEngine({
   },
   onFinal: async (finalText, audioBlob = null) => {
     els.vpLiveBox.classList.add('hidden');
-    const item = loadVocab().find((x) => x.id === selectedVocabId);
+    const rawList = loadVocabRaw();
+    const item = rawList.find((x) => x.id === selectedVocabId && !x.deleted);
     if (!item) return;
 
     const s = loadSettings();
@@ -979,6 +1024,16 @@ const vocabStt = new STTEngine({
       result = analyzeSpeechLocal(item.hanzi, finalText, s.providerType);
     }
 
+    // Update review stats for Level sorting
+    item.reviewCount = (Number(item.reviewCount) || 0) + 1;
+    item.lastScore = result.phoneticScore;
+    if (result.phoneticScore < 76) {
+      item.wrongCount = (Number(item.wrongCount) || 0) + 1;
+    }
+    item.updatedAt = Date.now();
+    saveVocab(rawList);
+    renderSavedVocab();
+
     els.vpResultBox.classList.remove('hidden');
     els.vpSpoken.textContent = result.spokenRaw || '(Không rõ)';
     els.vpSpokenPy.textContent = result.spokenPinyin || '';
@@ -986,7 +1041,7 @@ const vocabStt = new STTEngine({
     els.vpScore.className = `metric-value ${scoreClass(result.phoneticScore)}`;
     els.vpFeedback.textContent = result.issues.length
       ? result.issues.join(' ')
-      : 'Phát âm chuẩn! Bạn có thể bấm "Đã thuộc".';
+      : `Phát âm chuẩn (${result.tier?.label || ''})! Bạn có thể bấm "Đã thuộc".`;
   },
   onError: (msg) => {
     els.vpLiveBox.classList.add('hidden');
@@ -1007,9 +1062,237 @@ const vocabStt = new STTEngine({
   },
 });
 
+// --- Topic Catalog, 2-Way Search, TOC & Sorting ---
+function loadCustomTopics() {
+  const list = loadJson(TOPICS_KEY, []);
+  return Array.isArray(list) ? list.filter((t) => t && t.id && t.name) : [];
+}
+
+function saveCustomTopics(topics) {
+  localStorage.setItem(TOPICS_KEY, JSON.stringify(topics));
+  const s = loadSettings();
+  saveSettings({ ...s, customTopics: topics, updatedAt: Date.now() });
+}
+
+function getAllTopics() {
+  const custom = loadCustomTopics();
+  const base = DEFAULT_TOPICS.filter((t) => t.id !== 'uncategorized');
+  const fallback = DEFAULT_TOPICS.find((t) => t.id === 'uncategorized');
+  return [...base, ...custom, fallback];
+}
+
+function resolveItemTopic(item) {
+  const allTopics = getAllTopics();
+  if (item.topicId) {
+    const found = allTopics.find((t) => t.id === item.topicId);
+    if (found) return { topicId: found.id, topicName: found.name };
+  }
+  const suggested = suggestTopicForVocab(item.hanzi, item.note, '');
+  const found = allTopics.find((t) => t.id === suggested.topicId);
+  return found ? { topicId: found.id, topicName: found.name } : { topicId: 'uncategorized', topicName: 'Chưa phân loại / Khác' };
+}
+
+function loadSearchHistory() {
+  const list = loadJson(SEARCH_HISTORY_KEY, []);
+  return Array.isArray(list) ? list.filter((x) => typeof x === 'string' && x.trim()) : [];
+}
+
+function saveSearchHistory(list) {
+  const trimmed = list.slice(0, MAX_SEARCH_HISTORY);
+  localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(trimmed));
+  const s = loadSettings();
+  saveSettings({ ...s, vocabSearchHistory: trimmed, updatedAt: Date.now() });
+  renderSearchHistory();
+}
+
+function pushSearchHistory(term) {
+  const clean = (term || '').trim();
+  if (!clean) return;
+  const current = loadSearchHistory().filter((x) => x.toLowerCase() !== clean.toLowerCase());
+  current.unshift(clean);
+  saveSearchHistory(current);
+}
+
+function renderSearchHistory() {
+  const list = loadSearchHistory();
+  if (!list.length) {
+    els.vocabSearchHistoryRow.classList.add('hidden');
+    els.vocabSearchHistory.innerHTML = '';
+    return;
+  }
+  els.vocabSearchHistoryRow.classList.remove('hidden');
+  els.vocabSearchHistory.innerHTML = '';
+  list.forEach((term) => {
+    const chip = document.createElement('span');
+    chip.className = 'history-chip';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'history-chip-btn';
+    btn.textContent = term;
+    btn.addEventListener('click', () => {
+      els.vocabSearchInput.value = term;
+      setVocabSearchQuery(term, { recordHistory: true });
+    });
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'history-chip-del';
+    del.title = 'Xóa từ khóa này';
+    del.textContent = '×';
+    del.addEventListener('click', () => {
+      saveSearchHistory(loadSearchHistory().filter((x) => x !== term));
+    });
+
+    chip.append(btn, del);
+    els.vocabSearchHistory.appendChild(chip);
+  });
+}
+
+function topicMatchesQuery(topic, normQ) {
+  if (!normQ.raw) return false;
+  const nameNorm = normalizeSearchText(topic.name);
+  if (nameNorm.raw.includes(normQ.raw) || (normQ.compact && nameNorm.compact.includes(normQ.compact))) {
+    return true;
+  }
+  return (topic.keywords || []).some((kw) => {
+    const k = normalizeSearchText(kw);
+    return k.raw.includes(normQ.raw) || (normQ.compact && k.compact.includes(normQ.compact));
+  });
+}
+
+function vocabMatchesQuery(item, normQ) {
+  if (!normQ.raw) return true;
+  if ((item.hanzi || '').toLowerCase().includes(normQ.raw)) return true;
+
+  const pyNorm = normalizeSearchText(item.pinyin || '');
+  if (pyNorm.plain.includes(normQ.plain) || (normQ.compact && pyNorm.compact.includes(normQ.compact))) {
+    return true;
+  }
+
+  const noteNorm = normalizeSearchText(item.note || '');
+  if (noteNorm.raw.includes(normQ.raw) || (normQ.compact && noteNorm.compact.includes(normQ.compact))) {
+    return true;
+  }
+
+  if (Array.isArray(item.parts)) {
+    return item.parts.some((pt) => {
+      if ((pt.char || '').includes(normQ.raw)) return true;
+      const ptPy = normalizeSearchText(pt.pinyin || '');
+      if (ptPy.plain.includes(normQ.plain) || (normQ.compact && ptPy.compact.includes(normQ.compact))) return true;
+      const ptMeaning = normalizeSearchText(pt.meaning || '');
+      return ptMeaning.raw.includes(normQ.raw);
+    });
+  }
+  return false;
+}
+
+function sortVocabItems(items, sortMode) {
+  const topicOrder = new Map(getAllTopics().map((t, idx) => [t.id, idx]));
+  return [...items].sort((a, b) => {
+    if (sortMode === 'date') {
+      const dCmp = (b.date || '').localeCompare(a.date || '');
+      return dCmp !== 0 ? dCmp : (b.updatedAt || b.ts || 0) - (a.updatedAt || a.ts || 0);
+    }
+    if (sortMode === 'level') {
+      if (Boolean(a.mastered) !== Boolean(b.mastered)) return a.mastered ? 1 : -1;
+      const aScore = typeof a.lastScore === 'number' ? a.lastScore : (a.kind === 'mistake' ? 40 : 80);
+      const bScore = typeof b.lastScore === 'number' ? b.lastScore : (b.kind === 'mistake' ? 40 : 80);
+      const aPri = (Number(a.wrongCount || 0) * 30) + (100 - aScore);
+      const bPri = (Number(b.wrongCount || 0) * 30) + (100 - bScore);
+      return bPri - aPri;
+    }
+    if (sortMode === 'pinyin') {
+      const aKey = stripToneMarks(a.pinyin || a.hanzi || '').plain;
+      const bKey = stripToneMarks(b.pinyin || b.hanzi || '').plain;
+      return aKey.localeCompare(bKey) || (a.hanzi || '').localeCompare(b.hanzi || '');
+    }
+    // 'topic'
+    const aIdx = topicOrder.get(resolveItemTopic(a).topicId) ?? 999;
+    const bIdx = topicOrder.get(resolveItemTopic(b).topicId) ?? 999;
+    if (aIdx !== bIdx) return aIdx - bIdx;
+    return (b.updatedAt || b.ts || 0) - (a.updatedAt || a.ts || 0);
+  });
+}
+
+function createVocabCardElement(item, { isHit = false, showTopicBadge = false } = {}) {
+  const card = document.createElement('div');
+  card.className = `saved-item-card ${item.id === selectedVocabId ? 'selected' : ''} ${item.mastered ? 'mastered' : ''} ${isHit ? 'search-hit' : ''}`;
+
+  const left = document.createElement('div');
+  left.className = 'save-row-main';
+  const typeLabel = item.type === 'compound' ? 'Từ ghép' : '';
+  const topicLabel = showTopicBadge ? resolveItemTopic(item).topicName : '';
+  const scoreInfo = typeof item.lastScore === 'number' ? ` · ${item.lastScore}%` : '';
+  const metaParts = [typeLabel, topicLabel, item.note].filter(Boolean).join(' · ');
+
+  left.innerHTML = `
+    <p class="save-row-title">${item.hanzi} <span class="vocab-chip-py">${item.pinyin}</span></p>
+    <p class="save-row-sub">${metaParts}${scoreInfo}</p>
+  `;
+
+  const right = document.createElement('div');
+  right.className = 'history-scores';
+  const kindBadge = item.kind === 'mistake' ? 'Từ sai' : 'Từ vựng';
+  right.innerHTML = `
+    <span class="badge ${item.mastered ? 'badge-success' : 'badge-neutral'}">${item.mastered ? 'Đã thuộc' : kindBadge}</span>
+  `;
+
+  card.append(left, right);
+  card.addEventListener('click', () => selectVocabItem(item.id));
+  return card;
+}
+
+function renderVocabTOC(filteredItems) {
+  const topics = getAllTopics();
+  const counts = new Map(topics.map((t) => [t.id, 0]));
+  for (const item of filteredItems) {
+    const { topicId } = resolveItemTopic(item);
+    counts.set(topicId, (counts.get(topicId) || 0) + 1);
+  }
+
+  els.vocabToc.innerHTML = '';
+  const nonEmpty = topics.filter((t) => (counts.get(t.id) || 0) > 0 || t.custom);
+  if (!nonEmpty.length) {
+    els.vocabToc.innerHTML = '<span class="empty-state">Chưa có chủ đề nào.</span>';
+    return;
+  }
+
+  nonEmpty.forEach((topic) => {
+    const count = counts.get(topic.id) || 0;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toc-chip';
+    btn.textContent = `${topic.name} (${count})`;
+    btn.addEventListener('click', () => {
+      if (vocabSearchQuery) {
+        vocabSearchQuery = '';
+        els.vocabSearchInput.value = '';
+        els.btnClearVocabSearch.classList.add('hidden');
+      }
+      if (currentVocabSort !== 'topic') {
+        currentVocabSort = 'topic';
+        els.vocabSortSelect.value = 'topic';
+        localStorage.setItem(VOCAB_SORT_KEY, 'topic');
+      }
+      renderSavedVocab();
+      const targetEl = document.getElementById(`topic-section-${topic.id}`);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+    els.vocabToc.appendChild(btn);
+  });
+}
+
 function renderSavedVocab() {
   const all = loadVocab();
   const filtered = all.filter((item) => currentVocabFilter === 'all' || item.kind === currentVocabFilter);
+
+  els.vocabSortSelect.value = currentVocabSort;
+  els.btnClearVocabSearch.classList.toggle('hidden', !vocabSearchQuery);
+  renderVocabTOC(filtered);
+  renderSearchHistory();
 
   if (!filtered.length) {
     els.savedVocabList.innerHTML = '<p class="empty-state">Chưa có mục nào trong bộ lọc này.</p>';
@@ -1018,37 +1301,112 @@ function renderSavedVocab() {
   }
 
   els.savedVocabList.innerHTML = '';
-  const groups = groupByDate(filtered);
-  groups.forEach(([dateStr, items]) => {
-    const header = document.createElement('div');
-    header.className = 'date-group-header';
-    header.textContent = formatDateGroupLabel(dateStr);
-    els.savedVocabList.appendChild(header);
+  const topics = getAllTopics();
+  const normQ = normalizeSearchText(vocabSearchQuery);
 
-    items.forEach((item) => {
-      const card = document.createElement('div');
-      card.className = `saved-item-card ${item.id === selectedVocabId ? 'selected' : ''} ${item.mastered ? 'mastered' : ''}`;
+  // 2-way search active
+  if (normQ.raw) {
+    const byTopic = new Map(topics.map((t) => [t.id, []]));
+    for (const item of filtered) {
+      const { topicId } = resolveItemTopic(item);
+      if (!byTopic.has(topicId)) byTopic.set(topicId, []);
+      byTopic.get(topicId).push(item);
+    }
 
-      const left = document.createElement('div');
-      left.className = 'save-row-main';
-      const typeLabel = item.type === 'compound' ? 'Từ ghép' : '';
-      left.innerHTML = `
-        <p class="save-row-title">${item.hanzi} <span class="vocab-chip-py">${item.pinyin}</span></p>
-        <p class="save-row-sub">${typeLabel ? `${typeLabel} · ` : ''}${item.note || ''}</p>
-      `;
+    let totalRendered = 0;
+    topics.forEach((topic) => {
+      const topicItems = sortVocabItems(byTopic.get(topic.id) || [], currentVocabSort);
+      if (!topicItems.length) return;
 
-      const right = document.createElement('div');
-      right.className = 'history-scores';
-      const kindBadge = item.kind === 'mistake' ? 'Từ sai' : 'Từ vựng';
-      right.innerHTML = `
-        <span class="badge ${item.mastered ? 'badge-success' : 'badge-neutral'}">${item.mastered ? 'Đã thuộc' : kindBadge}</span>
-      `;
+      const tMatch = topicMatchesQuery(topic, normQ);
+      const itemHits = topicItems.filter((it) => vocabMatchesQuery(it, normQ));
+      if (!tMatch && !itemHits.length) return;
 
-      card.append(left, right);
-      card.addEventListener('click', () => selectVocabItem(item.id));
-      els.savedVocabList.appendChild(card);
+      totalRendered++;
+      const isExpanded = expandedSearchTopics.has(topic.id);
+      const showAllInTopic = tMatch || isExpanded;
+      const itemsToRender = showAllInTopic ? topicItems : itemHits;
+
+      const section = document.createElement('div');
+      section.className = 'topic-section';
+      section.id = `topic-section-${topic.id}`;
+
+      const head = document.createElement('div');
+      head.className = 'topic-section-head';
+
+      const title = document.createElement('h3');
+      title.className = 'topic-section-title';
+      title.innerHTML = `${topic.name} (${topicItems.length}) ${tMatch ? '<span class="badge badge-success">Khớp chủ đề</span>' : ''}`;
+      head.appendChild(title);
+
+      if (!tMatch && topicItems.length > itemHits.length) {
+        const expandBtn = document.createElement('button');
+        expandBtn.type = 'button';
+        expandBtn.className = 'btn btn-ghost btn-xs';
+        expandBtn.textContent = isExpanded ? 'Thu gọn' : `Xem cả chủ đề (${topicItems.length})`;
+        expandBtn.addEventListener('click', () => {
+          if (isExpanded) expandedSearchTopics.delete(topic.id);
+          else expandedSearchTopics.add(topic.id);
+          renderSavedVocab();
+        });
+        head.appendChild(expandBtn);
+      }
+
+      section.appendChild(head);
+      const hitSet = new Set(itemHits.map((x) => x.id));
+      itemsToRender.forEach((item) => {
+        section.appendChild(createVocabCardElement(item, { isHit: hitSet.has(item.id) }));
+      });
+      els.savedVocabList.appendChild(section);
     });
-  });
+
+    if (!totalRendered) {
+      els.savedVocabList.innerHTML = '<p class="empty-state">Không tìm thấy từ vựng hoặc chủ đề phù hợp.</p>';
+    }
+  } else if (currentVocabSort === 'topic') {
+    const byTopic = new Map(topics.map((t) => [t.id, []]));
+    for (const item of filtered) {
+      const { topicId } = resolveItemTopic(item);
+      if (!byTopic.has(topicId)) byTopic.set(topicId, []);
+      byTopic.get(topicId).push(item);
+    }
+
+    topics.forEach((topic) => {
+      const topicItems = sortVocabItems(byTopic.get(topic.id) || [], 'date');
+      if (!topicItems.length) return;
+
+      const section = document.createElement('div');
+      section.className = 'topic-section';
+      section.id = `topic-section-${topic.id}`;
+
+      const head = document.createElement('div');
+      head.className = 'topic-section-head';
+      head.innerHTML = `<h3 class="topic-section-title">${topic.name} (${topicItems.length})</h3>`;
+      section.appendChild(head);
+
+      topicItems.forEach((item) => {
+        section.appendChild(createVocabCardElement(item));
+      });
+      els.savedVocabList.appendChild(section);
+    });
+  } else if (currentVocabSort === 'date') {
+    const groups = groupByDate(filtered);
+    groups.forEach(([dateStr, items]) => {
+      const header = document.createElement('div');
+      header.className = 'date-group-header';
+      header.textContent = formatDateGroupLabel(dateStr);
+      els.savedVocabList.appendChild(header);
+
+      items.forEach((item) => {
+        els.savedVocabList.appendChild(createVocabCardElement(item, { showTopicBadge: true }));
+      });
+    });
+  } else {
+    const sorted = sortVocabItems(filtered, currentVocabSort);
+    sorted.forEach((item) => {
+      els.savedVocabList.appendChild(createVocabCardElement(item, { showTopicBadge: true }));
+    });
+  }
 
   if (selectedVocabId && filtered.some((x) => x.id === selectedVocabId)) {
     selectVocabItem(selectedVocabId, false);
@@ -1067,6 +1425,19 @@ function selectVocabItem(id, rerenderList = true) {
   els.vocabPracticePanel.classList.remove('hidden');
   els.vpResultBox.classList.add('hidden');
   els.vpKindBadge.textContent = item.kind === 'mistake' ? 'Từ sai cần ôn' : (item.type === 'compound' ? 'Từ ghép đã lưu' : 'Từ vựng đã lưu');
+
+  // Populate topic select
+  const topics = getAllTopics();
+  const resolved = resolveItemTopic(item);
+  els.vpTopicSelect.innerHTML = '';
+  topics.forEach((t) => {
+    const opt = document.createElement('option');
+    opt.value = t.id;
+    opt.textContent = t.name;
+    els.vpTopicSelect.appendChild(opt);
+  });
+  els.vpTopicSelect.value = resolved.topicId;
+
   els.vpHanzi.textContent = item.hanzi;
   els.vpPinyin.textContent = item.pinyin;
   els.vpNote.textContent = item.note || '';
@@ -1276,12 +1647,88 @@ els.btnClearHistory.addEventListener('click', () => {
 });
 
 // Vocab Review Listeners
+function setVocabSearchQuery(q, { recordHistory = false } = {}) {
+  vocabSearchQuery = (q || '').trim();
+  expandedSearchTopics.clear();
+  renderSavedVocab();
+  clearTimeout(searchHistoryTimer);
+  if (recordHistory && vocabSearchQuery) {
+    pushSearchHistory(vocabSearchQuery);
+  } else if (vocabSearchQuery) {
+    searchHistoryTimer = setTimeout(() => {
+      pushSearchHistory(vocabSearchQuery);
+    }, 900);
+  }
+}
+
 els.vocabFilterBtns.forEach((btn) => {
   btn.addEventListener('click', () => {
     currentVocabFilter = btn.dataset.vocabFilter;
     els.vocabFilterBtns.forEach((b) => b.classList.toggle('active', b === btn));
     renderSavedVocab();
   });
+});
+
+els.vocabSortSelect.addEventListener('change', (e) => {
+  currentVocabSort = e.target.value;
+  localStorage.setItem(VOCAB_SORT_KEY, currentVocabSort);
+  const s = loadSettings();
+  saveSettings({ ...s, vocabSort: currentVocabSort, updatedAt: Date.now() });
+  renderSavedVocab();
+});
+
+els.vocabSearchInput.addEventListener('input', (e) => {
+  setVocabSearchQuery(e.target.value);
+});
+
+els.vocabSearchInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    setVocabSearchQuery(els.vocabSearchInput.value, { recordHistory: true });
+  }
+});
+
+els.btnClearVocabSearch.addEventListener('click', () => {
+  els.vocabSearchInput.value = '';
+  setVocabSearchQuery('');
+  els.vocabSearchInput.focus();
+});
+
+els.btnClearSearchHistory.addEventListener('click', () => {
+  saveSearchHistory([]);
+});
+
+els.btnToggleAddTopic.addEventListener('click', () => {
+  const hidden = els.addTopicRow.classList.toggle('hidden');
+  if (!hidden) els.newTopicInput.focus();
+});
+
+els.btnSaveNewTopic.addEventListener('click', () => {
+  const name = els.newTopicInput.value.trim();
+  if (!name) return;
+  const custom = loadCustomTopics();
+  const id = `custom_${Date.now().toString(36)}`;
+  if (!getAllTopics().some((t) => t.name.toLowerCase() === name.toLowerCase())) {
+    custom.push({ id, name, keywords: [name.toLowerCase()], custom: true });
+    saveCustomTopics(custom);
+  }
+  els.newTopicInput.value = '';
+  els.addTopicRow.classList.add('hidden');
+  renderSavedVocab();
+  if (selectedVocabId) selectVocabItem(selectedVocabId, false);
+});
+
+els.vpTopicSelect.addEventListener('change', () => {
+  const list = loadVocabRaw();
+  const item = list.find((x) => x.id === selectedVocabId && !x.deleted);
+  if (!item) return;
+  const chosen = getAllTopics().find((t) => t.id === els.vpTopicSelect.value);
+  if (!chosen) return;
+  item.topicId = chosen.id;
+  item.topicName = chosen.name;
+  item.updatedAt = Date.now();
+  saveVocab(list);
+  renderSavedVocab();
 });
 
 els.btnVpTts.addEventListener('click', () => speakChinese(els.vpHanzi.textContent.trim(), els.btnVpTts));
@@ -1478,6 +1925,17 @@ const syncEngine = new SyncEngine({
       stt.configure({ providerType: safeSettings.providerType, endpointUrl: safeSettings.endpointUrl });
       dictateStt.configure({ providerType: safeSettings.providerType, endpointUrl: safeSettings.endpointUrl });
       vocabStt.configure({ providerType: safeSettings.providerType, endpointUrl: safeSettings.endpointUrl });
+
+      if (Array.isArray(safeSettings.customTopics)) {
+        localStorage.setItem(TOPICS_KEY, JSON.stringify(safeSettings.customTopics));
+      }
+      if (safeSettings.vocabSort) {
+        currentVocabSort = safeSettings.vocabSort;
+        localStorage.setItem(VOCAB_SORT_KEY, currentVocabSort);
+      }
+      if (Array.isArray(safeSettings.vocabSearchHistory)) {
+        localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(safeSettings.vocabSearchHistory.slice(0, MAX_SEARCH_HISTORY)));
+      }
 
       syncSettingsUI();
       renderHistory();

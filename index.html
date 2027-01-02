@@ -166,6 +166,7 @@
               <strong id="score-meaning" class="metric-text">—</strong>
             </div>
           </div>
+          <p id="webspeech-note" class="webspeech-note hidden"></p>
         </div>
 
         <!-- Diff & Corrections -->
@@ -222,7 +223,7 @@
 
     <!-- View 2: Review Vocabulary & Mistakes -->
     <section id="view-vocab" class="main-grid hidden" aria-label="Ôn từ và từ vựng">
-      <section class="card">
+      <section class="card vocab-nav-card">
         <div class="card-head">
           <div class="filter-pills" role="group" aria-label="Lọc từ vựng">
             <button type="button" class="pill-btn active" data-vocab-filter="all">Tất cả</button>
@@ -230,12 +231,53 @@
             <button type="button" class="pill-btn" data-vocab-filter="vocab">Từ vựng</button>
           </div>
           <div class="io-actions">
-            <button id="btn-export-vocab" class="btn btn-ghost btn-xs" type="button">Export JSON</button>
-            <button id="btn-import-vocab" class="btn btn-ghost btn-xs" type="button">Import JSON</button>
+            <select id="vocab-sort-select" class="select-input select-sm" aria-label="Sắp xếp từ vựng">
+              <option value="topic">Sắp xếp: Chủ đề</option>
+              <option value="date">Sắp xếp: Ngày mới nhất</option>
+              <option value="level">Sắp xếp: Mức độ / Lượt ôn</option>
+              <option value="pinyin">Sắp xếp: Pinyin (A-Z)</option>
+            </select>
+            <button id="btn-export-vocab" class="btn btn-ghost btn-xs" type="button">Export</button>
+            <button id="btn-import-vocab" class="btn btn-ghost btn-xs" type="button">Import</button>
             <input id="input-import-vocab" type="file" accept="application/json" class="hidden" />
           </div>
         </div>
 
+        <!-- Search Bar + Clear X -->
+        <div class="vocab-search-wrap">
+          <input
+            id="vocab-search-input"
+            class="text-input vocab-search-input"
+            type="text"
+            placeholder="Tìm chữ Hán, Pinyin (có/không dấu), nghĩa Việt hoặc chủ đề..."
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="btn-clear-vocab-search" class="input-action-btn input-clear-btn hidden" type="button" title="Xóa tìm kiếm" aria-label="Xóa tìm kiếm">✕</button>
+        </div>
+
+        <!-- Recent Search History (max 10) -->
+        <div id="vocab-search-history-row" class="search-history-row hidden">
+          <span class="section-label">Tìm gần đây:</span>
+          <div id="vocab-search-history" class="search-history-list"></div>
+          <button id="btn-clear-search-history" class="btn btn-ghost btn-xs" type="button">Xóa hết</button>
+        </div>
+
+        <!-- Topic Table of Contents (smooth scroll) -->
+        <div class="toc-block">
+          <div class="toc-head">
+            <span class="section-label">Mục lục chủ đề</span>
+            <button id="btn-toggle-add-topic" class="btn btn-ghost btn-xs" type="button">+ Chủ đề mới</button>
+          </div>
+          <div id="add-topic-row" class="add-topic-row hidden">
+            <input id="new-topic-input" class="text-input" type="text" placeholder="Tên chủ đề mới..." maxlength="40" />
+            <button id="btn-save-new-topic" class="btn btn-primary btn-xs" type="button">Thêm</button>
+          </div>
+          <div id="vocab-toc" class="vocab-toc"></div>
+        </div>
+      </section>
+
+      <section class="card">
         <div id="saved-vocab-list" class="saved-list">
           <p class="empty-state">Chưa có từ nào được lưu. Hãy luyện nói và bấm "Lưu ôn lại" hoặc "Lưu từ".</p>
         </div>
@@ -245,7 +287,10 @@
       <section id="vocab-practice-panel" class="card hidden" aria-label="Luyện phát âm lại">
         <div class="card-head">
           <div>
-            <span id="vp-kind-badge" class="badge badge-neutral">Từ vựng</span>
+            <div class="vp-badges-row">
+              <span id="vp-kind-badge" class="badge badge-neutral">Từ vựng</span>
+              <select id="vp-topic-select" class="select-input select-xs" aria-label="Chủ đề của từ"></select>
+            </div>
             <h2 id="vp-hanzi" class="vp-hanzi"></h2>
             <p id="vp-pinyin" class="target-pinyin"></p>
             <p id="vp-note" class="target-meaning"></p>

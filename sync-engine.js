@@ -3,6 +3,8 @@
  * Keeps localStorage as offline cache and merges 4 data groups under users/{uid}/data/*
  */
 
+import { suggestTopicForVocab } from './chinese-knowledge.js';
+
 const FIREBASE_VERSION = '10.14.1';
 const MAX_HISTORY = 20;
 
@@ -26,10 +28,16 @@ function normalizeVocabItem(item) {
   const ts = item.ts || item.updatedAt || Date.now();
   const updatedAt = itemTimestamp(item) || ts;
   const deleted = Boolean(item.deleted || (item.deletedAt && item.deletedAt >= updatedAt));
+  const suggested = suggestTopicForVocab(item.hanzi, item.note, '');
   return {
     ...item,
     type: item.type || ([...(item.hanzi || '')].length > 1 ? 'compound' : 'single'),
     parts: Array.isArray(item.parts) ? item.parts : [],
+    topicId: item.topicId || suggested.topicId,
+    topicName: item.topicName || suggested.topicName,
+    wrongCount: Number(item.wrongCount ?? (item.kind === 'mistake' ? 1 : 0)) || 0,
+    reviewCount: Number(item.reviewCount ?? 0) || 0,
+    lastScore: typeof item.lastScore === 'number' ? item.lastScore : null,
     date: item.date || toLocalDateStr(ts),
     ts,
     updatedAt,
@@ -234,7 +242,7 @@ export class SyncEngine {
 
       const now = Date.now();
 
-      // 1. Merge vocab (keep active + tombstoned items by updatedAt/deletedAt, preserve type/parts/date)
+      // 1. Merge vocab (keep active + tombstoned items by updatedAt/deletedAt, preserve type/parts/topic/date)
       const mergedVocabAll = mergeByKey(
         safeArray(local?.vocab).map(normalizeVocabItem),
         safeArray(remoteVocab?.items).map(normalizeVocabItem),
@@ -242,6 +250,10 @@ export class SyncEngine {
         (a, b, winner) => normalizeVocabItem({
           ...winner,
           parts: winner.parts?.length ? winner.parts : (a.parts?.length ? a.parts : b.parts || []),
+          topicId: winner.topicId || a.topicId || b.topicId,
+          topicName: winner.topicName || a.topicName || b.topicName,
+          wrongCount: Math.max(Number(a.wrongCount || 0), Number(b.wrongCount || 0)),
+          reviewCount: Math.max(Number(a.reviewCount || 0), Number(b.reviewCount || 0)),
         })
       );
 

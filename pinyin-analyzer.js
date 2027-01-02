@@ -285,37 +285,49 @@ function syllableSimilarity(a, b) {
     return 0.92;
   }
 
-  let score = 0;
-  if (a.initial === b.initial) {
-    score += 0.34;
+  let initialScore = 0;
+  if (a.initial === b.initial && a.initial !== '') {
+    initialScore = 0.34;
+  } else if (a.initial === '' && b.initial === '') {
+    initialScore = 0.20;
   } else if (ASPIRATION_PAIRS.get(a.initial) === b.initial) {
-    score += 0.16;
+    initialScore = 0.16;
   } else if (
     (RETROFLEX.has(a.initial) && DENTAL.has(b.initial)) ||
     (DENTAL.has(a.initial) && RETROFLEX.has(b.initial))
   ) {
-    score += 0.14;
+    initialScore = 0.14;
   }
 
+  let finalScore = 0;
   if (a.final === b.final) {
-    score += 0.38;
-  } else if (a.final && b.final) {
+    finalScore = 0.38;
+  } else if (a.final && b.final && (initialScore > 0 || (a.final.length >= 2 && b.final.length >= 2))) {
     const overlap = [...a.final].filter((c) => b.final.includes(c)).length;
     const maxF = Math.max(a.final.length, b.final.length);
-    score += 0.24 * (overlap / maxF);
+    if (overlap / maxF >= 0.5) {
+      finalScore = 0.22 * (overlap / maxF);
+    }
   }
 
+  // Require at least a valid initial or final similarity before awarding tone similarity
+  if (initialScore === 0 && finalScore < 0.18) {
+    return 0;
+  }
+
+  let toneScore = 0;
   if (a.tone !== null && b.tone !== null) {
     if (a.tone === b.tone) {
-      score += 0.22;
+      toneScore = 0.22;
     } else if ((a.tone === 2 && b.tone === 3) || (a.tone === 3 && b.tone === 2)) {
-      score += 0.08;
+      toneScore = 0.08;
     }
   } else {
-    score += 0.14;
+    toneScore = 0.14;
   }
 
-  return Math.min(0.94, score);
+  const total = initialScore + finalScore + toneScore;
+  return total >= 0.32 ? Math.min(0.94, total) : 0;
 }
 
 function alignSyllables(targetParts, spokenParts) {
@@ -341,6 +353,7 @@ function alignSyllables(targetParts, spokenParts) {
   let i = m;
   let j = n;
   let simSum = 0;
+  let matchedCount = 0;
 
   while (i > 0 || j > 0) {
     if (i > 0 && j > 0) {
@@ -352,7 +365,11 @@ function alignSyllables(targetParts, spokenParts) {
       const subCost = isExactOrPinyinMatch ? 0 : 1 - sim * 0.72;
 
       if (Math.abs(dp[i][j] - (dp[i - 1][j - 1] + subCost)) < 1e-6) {
-        simSum += t.char === s.char ? 1 : sim;
+        const contrib = t.char === s.char ? 1 : sim;
+        if (contrib > 0) {
+          simSum += contrib;
+          matchedCount++;
+        }
         tokens.push({
           type: isExactOrPinyinMatch ? 'ok' : 'wrong',
           char: isExactOrPinyinMatch ? t.char : s.char,
@@ -374,7 +391,7 @@ function alignSyllables(targetParts, spokenParts) {
     }
   }
 
-  return { tokens: tokens.reverse(), simSum };
+  return { tokens: tokens.reverse(), simSum, matchedCount };
 }
 
 const NEGATIONS = ['没有', '没', '不是', '不', '别'];
@@ -425,10 +442,13 @@ export function analyzeSpeechLocal(targetRaw, spokenRaw, sttProvider = 'webspeec
     };
   }
 
-  const { tokens, simSum } = alignSyllables(targetParts, spokenParts);
+  const { tokens, simSum, matchedCount } = alignSyllables(targetParts, spokenParts);
   const maxLen = Math.max(targetParts.length, spokenParts.length, 1);
   const lengthRatio = Math.min(targetParts.length, spokenParts.length) / maxLen;
-  const rawScore = (simSum / maxLen) * 85 + lengthRatio * 15 * (simSum / Math.max(targetParts.length, 1));
+  const rawScore =
+    matchedCount === 0 || simSum === 0
+      ? 0
+      : (simSum / maxLen) * 85 + lengthRatio * 15 * (simSum / Math.max(targetParts.length, 1));
   const phoneticScore = Math.max(0, Math.min(100, Math.round(rawScore)));
   const tier = getScoreTier(phoneticScore);
 
@@ -502,9 +522,20 @@ export function analyzeSpeechLocal(targetRaw, spokenRaw, sttProvider = 'webspeec
     }
   }
 
+  const hasSandhiContext = targetParts.some((p, idx) =>
+    p.char === '不' || p.char === '一' || (idx > 0 && p.tone === 3 && targetParts[idx - 1].tone === 3)
+  );
+  const webSpeechNote =
+    isWebSpeech && matchedCount > 0
+      ? hasSandhiContext
+        ? 'Nhắc nhanh: Từ khớp do Web Speech tự chuẩn hóa theo ngữ cảnh (biến điệu/đồng âm) — hãy tự đối chiếu lại thanh điệu khi đọc.'
+        : 'Nhắc nhanh: Từ khớp do Web Speech tự chuẩn hóa theo ngữ cảnh (đồng âm) — hãy tự đối chiếu thanh điệu thực tế.'
+      : '';
+
   return {
     mode: 'local',
     isWebSpeechEstimate: isWebSpeech,
+    webSpeechNote,
     spokenRaw,
     spokenPinyin,
     phoneticScore,

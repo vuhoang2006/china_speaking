@@ -1,7 +1,84 @@
 /**
- * Chinese Vocabulary Segmentation, Lexicon & Grammar Pattern Knowledge Base
+ * Chinese Vocabulary Segmentation, Lexicon, Topic Taxonomy & Grammar Pattern Knowledge Base
  */
-import { toPinyin } from './pinyin-analyzer.js';
+import { toPinyin, stripToneMarks } from './pinyin-analyzer.js';
+
+export const DEFAULT_TOPICS = [
+  {
+    id: 'nuance_degree',
+    name: 'Sắc thái / Mức độ',
+    keywords: ['sắc thái', 'mức độ', 'phó từ', 'trợ từ', 'tinh thai', 'hơi', 'rất', 'quá', 'nhất', 'đã', 'lại'],
+    words: ['太', '很', '非常', '真', '有点', '最', '更', '特别', '比较', '一点', '还', '挺', '极', '已经', '再', '一般', '虽然', '但是', '因为', '所以', '吧', '呢', '了', '过', '着', '的', '得', '地', '不', '没', '没有', '不是', '别'],
+  },
+  {
+    id: 'question',
+    name: 'Từ để hỏi',
+    keywords: ['hỏi', 'nghi vấn', 'từ để hỏi', 'bao nhiêu', 'ở đâu', 'tại sao', 'mấy', 'ai'],
+    words: ['什么', '哪', '哪里', '哪儿', '吗', '谁', '怎么', '怎么样', '多少', '几', '为什么', '多少钱', '请问'],
+  },
+  {
+    id: 'daily_life',
+    name: 'Đồ vật / Đời sống',
+    keywords: ['đồ vật', 'đời sống', 'sinh hoạt', 'ăn uống', 'mua sắm', 'đi lại', 'thời gian', 'chào hỏi'],
+    words: ['洗手间', '咖啡', '冰美式', '美式', '钱', '火车站', '公交车', '路', '杯', '一杯', '个', '买', '卖', '吃', '喝', '去', '坐', '便宜', '在家', '周末', '今天', '明天', '昨天', '现在', '你好', '谢谢', '对不起', '没关系', '名字', '点', '冰'],
+  },
+  {
+    id: 'work',
+    name: 'Công việc',
+    keywords: ['công việc', 'văn phòng', 'email', 'tài liệu', 'liên lạc', 'bận'],
+    words: ['文件', '邮箱', '邮箱里', '联系', '发', '发到', '忙', '做', '听说', '公司', '工作', '同事', '老板', '会议', '项目'],
+  },
+  {
+    id: 'study',
+    name: 'Học tập',
+    keywords: ['học tập', 'tiếng trung', 'tiếng hán', 'ngôn ngữ', 'nghe', 'nói', 'đọc', 'viết'],
+    words: ['汉语', '中文', '意思', '有意思', '难', '学', '学习', '说', '听', '看', '觉得', '会', '能', '可以', '想', '要'],
+  },
+  {
+    id: 'uncategorized',
+    name: 'Chưa phân loại / Khác',
+    keywords: ['khác', 'chưa phân loại', 'chung'],
+    words: [],
+  },
+];
+
+export function suggestTopicForVocab(hanzi = '', note = '', pos = '') {
+  const clean = (hanzi || '').trim();
+  const meta = `${note || ''} ${pos || ''}`.toLowerCase();
+
+  for (const topic of DEFAULT_TOPICS) {
+    if (topic.id === 'uncategorized') continue;
+    if (topic.words.includes(clean)) {
+      return { topicId: topic.id, topicName: topic.name };
+    }
+  }
+
+  for (const topic of DEFAULT_TOPICS) {
+    if (topic.id === 'uncategorized') continue;
+    if (topic.words.some((w) => w.length >= 1 && clean.includes(w) && clean.length <= 4)) {
+      if (topic.id === 'question' || topic.id === 'nuance_degree') {
+        return { topicId: topic.id, topicName: topic.name };
+      }
+    }
+  }
+
+  if (meta.includes('nghi vấn') || meta.includes('hỏi')) {
+    return { topicId: 'question', topicName: 'Từ để hỏi' };
+  }
+  if (meta.includes('phó từ') || meta.includes('trợ từ') || meta.includes('liên từ')) {
+    return { topicId: 'nuance_degree', topicName: 'Sắc thái / Mức độ' };
+  }
+
+  return { topicId: 'uncategorized', topicName: 'Chưa phân loại / Khác' };
+}
+
+export function normalizeSearchText(str) {
+  const raw = (str || '').trim().toLowerCase();
+  if (!raw) return { raw: '', plain: '', compact: '' };
+  const { plain } = stripToneMarks(raw);
+  const compact = plain.replace(/[\s\p{P}\p{S}]/gu, '');
+  return { raw, plain, compact };
+}
 
 const LEXICON = {
   // Pronouns & Question words
