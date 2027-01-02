@@ -6,6 +6,8 @@ import { toPinyin } from './pinyin-analyzer.js';
 const LEXICON = {
   // Pronouns & Question words
   '我': { pos: 'Đại từ', meaning: 'tôi' },
+  '我的': { pos: 'Đại từ sở hữu', meaning: 'của tôi' },
+  '名字': { pos: 'Danh từ', meaning: 'tên' },
   '你': { pos: 'Đại từ', meaning: 'bạn' },
   '他': { pos: 'Đại từ', meaning: 'anh ấy' },
   '她': { pos: 'Đại từ', meaning: 'cô ấy' },
@@ -53,6 +55,8 @@ const LEXICON = {
   '路': { pos: 'Lượng từ / Danh từ', meaning: 'tuyến (xe), đường' },
 
   // Verbs
+  '听说': { pos: 'Động từ', meaning: 'nghe nói' },
+  '在家': { pos: 'Cụm động từ', meaning: 'ở nhà' },
   '是': { pos: 'Động từ', meaning: 'là' },
   '在': { pos: 'Động từ / Giới từ', meaning: 'ở, đang' },
   '有': { pos: 'Động từ', meaning: 'có' },
@@ -178,11 +182,23 @@ export function segmentAndAnalyzeVocab(sentence) {
     if (seen.has(word)) continue;
     seen.add(word);
     const info = LEXICON[word];
+    const chars = [...word];
+    const parts = chars.map((ch) => {
+      const chInfo = LEXICON[ch];
+      return {
+        char: ch,
+        pinyin: toPinyin(ch),
+        meaning: chInfo?.meaning || '',
+      };
+    });
+
     result.push({
       hanzi: word,
       pinyin: toPinyin(word),
       pos: info?.pos || 'Từ vựng',
       meaning: info?.meaning || 'Chưa có nghĩa sẵn (tự tra thêm)',
+      type: chars.length > 1 ? 'compound' : 'single',
+      parts,
     });
   }
   return result;
@@ -545,4 +561,75 @@ export function detectGrammarPatterns(sentence) {
 
 export function getPatternByKey(key) {
   return GRAMMAR_PATTERNS.find((p) => p.key === key) || null;
+}
+
+const TRANSLATION_CACHE = new Map();
+
+/**
+ * Translate Chinese sentence to Vietnamese (Google Translate gtx -> MyMemory -> offline gloss fallback)
+ */
+export async function translateChineseToVi(text) {
+  const clean = (text || '').trim();
+  if (!clean) return { text: '', source: 'empty' };
+  if (!/[\u4e00-\u9fff]/.test(clean)) return { text: '', source: 'non-zh' };
+  if (TRANSLATION_CACHE.has(clean)) return TRANSLATION_CACHE.get(clean);
+
+  const offlineGloss = () => {
+    const segs = segmentAndAnalyzeVocab(clean);
+    const known = segs
+      .map((s) => (s.meaning && !s.meaning.startsWith('Chưa có nghĩa') ? s.meaning : s.hanzi))
+      .filter(Boolean);
+    const result = known.length
+      ? { text: `Dịch nhanh (offline): ${known.join(' · ')}`, source: 'offline' }
+      : { text: 'Chưa dịch được (đang offline)', source: 'offline' };
+    return result;
+  };
+
+  if (!navigator.onLine) {
+    return offlineGloss();
+  }
+
+  // 1. Primary: translate.googleapis.com gtx endpoint
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=zh-CN&tl=vi&dt=t&q=${encodeURIComponent(clean)}`;
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      const translated = Array.isArray(data?.[0])
+        ? data[0].map((part) => part?.[0] || '').join('').trim()
+        : '';
+      if (translated) {
+        const out = { text: translated, source: 'online' };
+        TRANSLATION_CACHE.set(clean, out);
+        return out;
+      }
+    }
+  } catch {
+    // Fall through to MyMemory
+  }
+
+  // 2. Fallback: MyMemory API
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean)}&langpair=zh-CN|vi`;
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      const translated = (data?.responseData?.translatedText || '').trim();
+      if (translated && !translated.toUpperCase().includes('QUERY LENGTH LIMIT')) {
+        const out = { text: translated, source: 'online' };
+        TRANSLATION_CACHE.set(clean, out);
+        return out;
+      }
+    }
+  } catch {
+    // Fall through to offline gloss
+  }
+
+  return offlineGloss();
 }

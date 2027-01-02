@@ -7,11 +7,50 @@ const FIREBASE_VERSION = '10.14.1';
 const MAX_HISTORY = 20;
 
 function itemTimestamp(item) {
-  return Number(item?.updatedAt ?? item?.ts ?? 0) || 0;
+  return Number(item?.updatedAt ?? item?.deletedAt ?? item?.ts ?? 0) || 0;
+}
+
+function toLocalDateStr(ts) {
+  const d = new Date(ts || Date.now());
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 function safeArray(val) {
   return Array.isArray(val) ? val.filter((x) => x && typeof x === 'object') : [];
+}
+
+function normalizeVocabItem(item) {
+  const ts = item.ts || item.updatedAt || Date.now();
+  const updatedAt = itemTimestamp(item) || ts;
+  const deleted = Boolean(item.deleted || (item.deletedAt && item.deletedAt >= updatedAt));
+  return {
+    ...item,
+    type: item.type || ([...(item.hanzi || '')].length > 1 ? 'compound' : 'single'),
+    parts: Array.isArray(item.parts) ? item.parts : [],
+    date: item.date || toLocalDateStr(ts),
+    ts,
+    updatedAt,
+    deleted,
+    deletedAt: deleted ? (item.deletedAt || updatedAt) : null,
+  };
+}
+
+function normalizePatternItem(item) {
+  const ts = item.ts || item.updatedAt || Date.now();
+  const updatedAt = itemTimestamp(item) || ts;
+  const deleted = Boolean(item.deleted || (item.deletedAt && item.deletedAt >= updatedAt));
+  return {
+    ...item,
+    date: item.date || toLocalDateStr(ts),
+    passed: Boolean(item.passed),
+    ts,
+    updatedAt,
+    deleted,
+    deletedAt: deleted ? (item.deletedAt || updatedAt) : null,
+  };
 }
 
 function mergeByKey(localList, remoteList, keyFn, extraMergeFn = null) {
@@ -195,19 +234,23 @@ export class SyncEngine {
 
       const now = Date.now();
 
-      // 1. Merge vocab (keep active + tombstoned items by updatedAt)
+      // 1. Merge vocab (keep active + tombstoned items by updatedAt/deletedAt, preserve type/parts/date)
       const mergedVocabAll = mergeByKey(
-        local?.vocab,
-        remoteVocab?.items,
-        (x) => x.id
+        safeArray(local?.vocab).map(normalizeVocabItem),
+        safeArray(remoteVocab?.items).map(normalizeVocabItem),
+        (x) => x.id,
+        (a, b, winner) => normalizeVocabItem({
+          ...winner,
+          parts: winner.parts?.length ? winner.parts : (a.parts?.length ? a.parts : b.parts || []),
+        })
       );
 
-      // 2. Merge patterns (keep passed=true if passed on either device)
+      // 2. Merge patterns (keep passed=true if passed on either device, preserve updatedAt/deletedAt/date)
       const mergedPatterns = mergeByKey(
-        local?.patterns,
-        remotePatterns?.items,
+        safeArray(local?.patterns).map(normalizePatternItem),
+        safeArray(remotePatterns?.items).map(normalizePatternItem),
         (x) => x.key,
-        (a, b, winner) => ({ ...winner, passed: Boolean(a.passed || b.passed) })
+        (a, b, winner) => normalizePatternItem({ ...winner, passed: Boolean(a.passed || b.passed) })
       );
 
       // 3. Merge history (dedupe by ts+target+spoken, keep latest 20)

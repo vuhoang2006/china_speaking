@@ -1,7 +1,7 @@
 import { STTEngine } from './stt-engine.js';
 import { TTSEngine, getChineseVoices, isNaturalVoice } from './tts-engine.js';
 import { analyzeSpeechLocal, analyzeSpeechWithApi, toPinyin } from './pinyin-analyzer.js';
-import { segmentAndAnalyzeVocab, detectGrammarPatterns, getPatternByKey } from './chinese-knowledge.js';
+import { segmentAndAnalyzeVocab, detectGrammarPatterns, getPatternByKey, translateChineseToVi } from './chinese-knowledge.js';
 import { SyncEngine } from './sync-engine.js';
 
 const SAMPLES = [
@@ -51,6 +51,9 @@ const els = {
   btnSpeed: document.getElementById('btn-speed'),
   btnTts: document.getElementById('btn-tts'),
   targetInput: document.getElementById('target-input'),
+  btnDictateMic: document.getElementById('btn-dictate-mic'),
+  dictateMicLabel: document.getElementById('dictate-mic-label'),
+  btnClearInput: document.getElementById('btn-clear-input'),
   targetPinyin: document.getElementById('target-pinyin'),
   targetMeaning: document.getElementById('target-meaning'),
   voiceWarning: document.getElementById('voice-warning'),
@@ -80,6 +83,8 @@ const els = {
 
   mistakesSaveSection: document.getElementById('mistakes-save-section'),
   mistakesSaveList: document.getElementById('mistakes-save-list'),
+  syllableDiagSection: document.getElementById('syllable-diag-section'),
+  syllableDiagList: document.getElementById('syllable-diag-list'),
   knowledgeCard: document.getElementById('knowledge-card'),
   vocabAnalysisList: document.getElementById('vocab-analysis-list'),
   patternAnalysisList: document.getElementById('pattern-analysis-list'),
@@ -98,6 +103,7 @@ const els = {
   vpHanzi: document.getElementById('vp-hanzi'),
   vpPinyin: document.getElementById('vp-pinyin'),
   vpNote: document.getElementById('vp-note'),
+  vpPartsBox: document.getElementById('vp-parts-box'),
   btnVpTts: document.getElementById('btn-vp-tts'),
   btnVpMastered: document.getElementById('btn-vp-mastered'),
   btnVpDelete: document.getElementById('btn-vp-delete'),
@@ -156,6 +162,8 @@ let currentVocabFilter = 'all';
 let selectedVocabId = null;
 let selectedPatternKey = null;
 let currentHintLevel = 0;
+let translateTimer = null;
+let translateSeq = 0;
 
 // --- Storage Helpers ---
 function loadJson(key, fallback) {
@@ -216,6 +224,33 @@ function savePatterns(items, { sync = true } = {}) {
 function updateNavCounts() {
   els.navVocabCount.textContent = String(loadVocab().length);
   els.navPatternCount.textContent = String(loadPatterns().length);
+}
+
+function toLocalDateStr(ts = Date.now()) {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatDateGroupLabel(dateStr) {
+  const today = toLocalDateStr(Date.now());
+  const yesterday = toLocalDateStr(Date.now() - 86400000);
+  if (dateStr === today) return `Hôm nay (${dateStr})`;
+  if (dateStr === yesterday) return `Hôm qua (${dateStr})`;
+  return dateStr;
+}
+
+function groupByDate(items) {
+  const groups = new Map();
+  const sorted = [...items].sort((a, b) => (b.updatedAt || b.ts || 0) - (a.updatedAt || a.ts || 0));
+  for (const item of sorted) {
+    const d = item.date || toLocalDateStr(item.ts || item.updatedAt || Date.now());
+    if (!groups.has(d)) groups.set(d, []);
+    groups.get(d).push(item);
+  }
+  return Array.from(groups.entries()).sort((a, b) => b[0].localeCompare(a[0]));
 }
 
 // --- UI Helpers ---
@@ -325,6 +360,7 @@ function getTabFromHash() {
 
 function switchTab(tab) {
   if (stt.isRecording()) stt.stop();
+  if (dictateStt.isRecording()) dictateStt.stop();
   if (vocabStt.isRecording()) vocabStt.stop();
 
   els.tabLinks.forEach((link) => {
@@ -344,10 +380,64 @@ window.addEventListener('hashchange', () => {
 });
 
 // --- Practice View Logic ---
-function updateTargetDisplay(meaningText = '') {
+function updateClearButtonVisibility() {
+  els.btnClearInput.classList.toggle('hidden', !els.targetInput.value.trim());
+}
+
+async function runTranslateNow(text) {
+  const clean = (text || '').trim();
+  const seq = ++translateSeq;
+  if (!clean) {
+    els.targetMeaning.textContent = '';
+    return;
+  }
+  const sample = SAMPLES.find((s) => s.hanzi === clean);
+  if (sample) {
+    els.targetMeaning.textContent = sample.meaning;
+    return;
+  }
+  if (!/[\u4e00-\u9fff]/.test(clean)) {
+    els.targetMeaning.textContent = '';
+    return;
+  }
+  els.targetMeaning.textContent = 'Đang dịch...';
+  const res = await translateChineseToVi(clean);
+  if (seq !== translateSeq) return;
+  els.targetMeaning.textContent = res.text || '';
+}
+
+function scheduleTranslate(text) {
+  clearTimeout(translateTimer);
+  const clean = (text || '').trim();
+  if (!clean) {
+    translateSeq++;
+    els.targetMeaning.textContent = '';
+    return;
+  }
+  const sample = SAMPLES.find((s) => s.hanzi === clean);
+  if (sample) {
+    translateSeq++;
+    els.targetMeaning.textContent = sample.meaning;
+    return;
+  }
+  translateTimer = setTimeout(() => {
+    runTranslateNow(clean);
+  }, 400);
+}
+
+function updateTargetDisplay(meaningText = '', { autoTranslate = false } = {}) {
   const text = els.targetInput.value.trim();
   els.targetPinyin.textContent = text ? toPinyin(text) : '';
-  els.targetMeaning.textContent = meaningText;
+  updateClearButtonVisibility();
+  if (meaningText) {
+    clearTimeout(translateTimer);
+    translateSeq++;
+    els.targetMeaning.textContent = meaningText;
+  } else if (autoTranslate) {
+    scheduleTranslate(text);
+  } else {
+    els.targetMeaning.textContent = '';
+  }
 }
 
 function populateSamples() {
@@ -375,22 +465,27 @@ function selectSample(index) {
 }
 
 function toggleSavedVocabItem(item) {
+  if (!/[\u4e00-\u9fff]/.test(item?.hanzi || '')) return false;
   const list = loadVocabRaw();
   const idx = list.findIndex((x) => x.id === item.id);
   const now = Date.now();
   if (idx >= 0 && !list[idx].deleted) {
-    list[idx] = { ...list[idx], deleted: true, updatedAt: now };
+    list[idx] = { ...list[idx], deleted: true, deletedAt: now, updatedAt: now };
     saveVocab(list);
     return false;
   }
   const entry = {
     id: item.id,
     kind: item.kind,
+    type: item.type || ([...(item.hanzi || '')].length > 1 ? 'compound' : 'single'),
+    parts: Array.isArray(item.parts) ? item.parts : [],
     hanzi: item.hanzi,
     pinyin: item.pinyin || toPinyin(item.hanzi),
     note: item.note || '',
     mastered: false,
     deleted: false,
+    deletedAt: null,
+    date: toLocalDateStr(now),
     ts: now,
     updatedAt: now,
   };
@@ -409,11 +504,19 @@ function toggleSavedPattern(pattern) {
   const idx = list.findIndex((p) => p.key === pattern.key);
   const now = Date.now();
   if (idx >= 0 && !list[idx].deleted) {
-    list[idx] = { ...list[idx], deleted: true, updatedAt: now };
+    list[idx] = { ...list[idx], deleted: true, deletedAt: now, updatedAt: now };
     savePatterns(list);
     return false;
   }
-  const entry = { key: pattern.key, passed: idx >= 0 ? Boolean(list[idx].passed) : false, deleted: false, ts: now, updatedAt: now };
+  const entry = {
+    key: pattern.key,
+    passed: idx >= 0 ? Boolean(list[idx].passed) : false,
+    deleted: false,
+    deletedAt: null,
+    date: toLocalDateStr(now),
+    ts: now,
+    updatedAt: now,
+  };
   if (idx >= 0) list[idx] = entry;
   else list.unshift(entry);
   savePatterns(list);
@@ -433,7 +536,15 @@ function autoCollectPatterns(target, spoken) {
   for (const p of detected) {
     const existing = list.find((item) => item.key === p.key);
     if (!existing) {
-      list.unshift({ key: p.key, passed: false, deleted: false, ts: now, updatedAt: now });
+      list.unshift({
+        key: p.key,
+        passed: false,
+        deleted: false,
+        deletedAt: null,
+        date: toLocalDateStr(now),
+        ts: now,
+        updatedAt: now,
+      });
       changed = true;
     }
   }
@@ -489,11 +600,27 @@ function renderKnowledgeBreakdown(target, mistakeItems) {
     chip.className = 'vocab-chip';
 
     const info = document.createElement('div');
+    const typeTag = v.type === 'compound' ? 'Từ ghép' : 'Từ đơn';
     info.innerHTML = `
       <div class="vocab-chip-hanzi">${v.hanzi}</div>
       <div class="vocab-chip-py">${v.pinyin}</div>
-      <div class="vocab-chip-meta">${v.pos} · ${v.meaning}</div>
+      <div class="vocab-chip-meta">${typeTag} · ${v.pos} · ${v.meaning}</div>
     `;
+
+    const partsBox = document.createElement('div');
+    partsBox.className = 'parts-detail hidden';
+    if (v.type === 'compound' && Array.isArray(v.parts) && v.parts.length > 1) {
+      v.parts.forEach((pt) => {
+        const pill = document.createElement('span');
+        pill.className = 'part-pill';
+        pill.textContent = `${pt.char} (${pt.pinyin})${pt.meaning ? `: ${pt.meaning}` : ''}`;
+        partsBox.appendChild(pill);
+      });
+      info.appendChild(partsBox);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'vocab-chip-actions';
 
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -504,6 +631,8 @@ function renderKnowledgeBreakdown(target, mistakeItems) {
       const nowSaved = toggleSavedVocabItem({
         id,
         kind: 'vocab',
+        type: v.type,
+        parts: v.parts,
         hanzi: v.hanzi,
         pinyin: v.pinyin,
         note: `${v.pos} · ${v.meaning}`,
@@ -511,8 +640,21 @@ function renderKnowledgeBreakdown(target, mistakeItems) {
       btn.classList.toggle('saved', nowSaved);
       btn.textContent = nowSaved ? 'Đã lưu ✓' : 'Lưu từ';
     });
+    actions.appendChild(btn);
 
-    chip.append(info, btn);
+    if (v.type === 'compound' && v.parts?.length > 1) {
+      const detailBtn = document.createElement('button');
+      detailBtn.type = 'button';
+      detailBtn.className = 'btn btn-ghost btn-xs';
+      detailBtn.textContent = 'Tách chữ';
+      detailBtn.addEventListener('click', () => {
+        const hidden = partsBox.classList.toggle('hidden');
+        detailBtn.textContent = hidden ? 'Tách chữ' : 'Thu gọn';
+      });
+      actions.appendChild(detailBtn);
+    }
+
+    chip.append(info, actions);
     els.vocabAnalysisList.appendChild(chip);
   });
 
@@ -599,12 +741,19 @@ function renderAnalysis(result, target) {
   els.resultCard.classList.remove('hidden');
   els.btnRetry.disabled = false;
 
-  els.analysisModeBadge.textContent = result.mode === 'api' ? 'Chấm bằng AI / API' : 'Ước lượng cục bộ';
+  els.analysisModeBadge.textContent =
+    result.mode === 'api'
+      ? 'Chấm bằng AI / API'
+      : result.isWebSpeechEstimate
+        ? 'Ước lượng từ Web Speech'
+        : 'Ước lượng cục bộ';
   els.spokenHanzi.textContent = result.spokenRaw || '(Không nhận được chữ)';
   els.spokenPinyin.textContent = result.spokenPinyin || '';
 
+  const tierLabel = result.tier?.label ? ` · ${result.tier.label}` : '';
   els.scoreMatch.textContent = `${result.phoneticScore}%`;
   els.scoreMatch.className = `metric-value ${scoreClass(result.phoneticScore)}`;
+  els.scoreMatch.title = `${result.phoneticScore}%${tierLabel}`;
 
   if (typeof result.grammarScore === 'number') {
     els.scoreGrammar.textContent = `${result.grammarScore}%`;
@@ -660,6 +809,33 @@ function renderAnalysis(result, target) {
     els.suggestionBox.classList.add('hidden');
   }
 
+  // Syllable-level diagnostics
+  els.syllableDiagList.innerHTML = '';
+  if (result.syllableDiagnostics && result.syllableDiagnostics.length) {
+    els.syllableDiagSection.classList.remove('hidden');
+    result.syllableDiagnostics.forEach((d) => {
+      const card = document.createElement('div');
+      card.className = 'diag-card';
+      const actualLabel = d.actualChar ? ` (bạn đọc: ${d.actualChar} · ${d.actualPinyin || '?'})` : ' (nói thiếu)';
+      card.innerHTML = `
+        <div class="diag-head">
+          <span>${d.char}</span>
+          <span class="vocab-chip-py">${d.expectedPinyin}</span>
+          <span class="save-row-sub">${actualLabel}</span>
+        </div>
+        <div class="diag-meta">
+          <span>• Thanh điệu: ${d.toneNote}</span>
+          <span>• Bật hơi: ${d.aspirationNote}</span>
+          <span>• Khẩu hình/lưỡi: ${d.mouthNote}</span>
+        </div>
+        <p class="diag-fix">→ ${d.fixTip}</p>
+      `;
+      els.syllableDiagList.appendChild(card);
+    });
+  } else {
+    els.syllableDiagSection.classList.add('hidden');
+  }
+
   autoCollectPatterns(target, result.spokenRaw);
   renderKnowledgeBreakdown(target, result.mistakeItems || []);
 }
@@ -687,14 +863,15 @@ const stt = new STTEngine({
           targetRaw: target,
           spokenRaw: finalText,
           audioBlob,
+          sttProvider: s.providerType,
         });
       } catch (err) {
-        analysis = analyzeSpeechLocal(target, finalText);
+        analysis = analyzeSpeechLocal(target, finalText, s.providerType);
         analysis.issues.unshift(`Không gọi được Grading API (${err.message}), đã chuyển sang ước lượng cục bộ.`);
       }
       els.micHint.textContent = 'Nói liên tục, bấm lại để dừng và phân tích.';
     } else {
-      analysis = analyzeSpeechLocal(target, finalText);
+      analysis = analyzeSpeechLocal(target, finalText, s.providerType);
     }
 
     renderAnalysis(analysis, target);
@@ -735,10 +912,39 @@ const stt = new STTEngine({
     } else {
       els.btnMic.classList.remove('recording');
       els.btnMic.setAttribute('aria-pressed', 'false');
-      els.micLabel.textContent = 'Bấm để nói';
+      els.micLabel.textContent = 'Luyện phát âm';
       els.micHint.textContent = 'Nói liên tục, bấm lại để dừng và phân tích.';
       stopTimer();
     }
+  },
+});
+
+// --- Dictate-to-Translate Mic (fills #target-input & translates) ---
+const dictateStt = new STTEngine({
+  providerType: initialSettings.providerType,
+  endpointUrl: initialSettings.endpointUrl,
+  onInterim: (text) => {
+    els.targetInput.value = text;
+    els.sampleSelect.value = 'custom';
+    els.targetPinyin.textContent = text ? toPinyin(text) : '';
+    updateClearButtonVisibility();
+  },
+  onFinal: (finalText) => {
+    const clean = (finalText || '').trim();
+    els.targetInput.value = clean;
+    els.sampleSelect.value = 'custom';
+    els.targetPinyin.textContent = clean ? toPinyin(clean) : '';
+    updateClearButtonVisibility();
+    runTranslateNow(clean);
+  },
+  onError: (msg) => {
+    els.micHint.textContent = msg;
+  },
+  onStateChange: (state) => {
+    const isRec = state === 'recording';
+    els.btnDictateMic.classList.toggle('recording', isRec);
+    els.btnDictateMic.setAttribute('aria-pressed', String(isRec));
+    els.dictateMicLabel.textContent = isRec ? 'Dừng nghe' : 'Nói để dịch';
   },
 });
 
@@ -764,12 +970,13 @@ const vocabStt = new STTEngine({
           targetRaw: item.hanzi,
           spokenRaw: finalText,
           audioBlob,
+          sttProvider: s.providerType,
         });
       } catch {
-        result = analyzeSpeechLocal(item.hanzi, finalText);
+        result = analyzeSpeechLocal(item.hanzi, finalText, s.providerType);
       }
     } else {
-      result = analyzeSpeechLocal(item.hanzi, finalText);
+      result = analyzeSpeechLocal(item.hanzi, finalText, s.providerType);
     }
 
     els.vpResultBox.classList.remove('hidden');
@@ -811,27 +1018,36 @@ function renderSavedVocab() {
   }
 
   els.savedVocabList.innerHTML = '';
-  filtered.forEach((item) => {
-    const card = document.createElement('div');
-    card.className = `saved-item-card ${item.id === selectedVocabId ? 'selected' : ''} ${item.mastered ? 'mastered' : ''}`;
+  const groups = groupByDate(filtered);
+  groups.forEach(([dateStr, items]) => {
+    const header = document.createElement('div');
+    header.className = 'date-group-header';
+    header.textContent = formatDateGroupLabel(dateStr);
+    els.savedVocabList.appendChild(header);
 
-    const left = document.createElement('div');
-    left.className = 'save-row-main';
-    left.innerHTML = `
-      <p class="save-row-title">${item.hanzi} <span class="vocab-chip-py">${item.pinyin}</span></p>
-      <p class="save-row-sub">${item.note || ''}</p>
-    `;
+    items.forEach((item) => {
+      const card = document.createElement('div');
+      card.className = `saved-item-card ${item.id === selectedVocabId ? 'selected' : ''} ${item.mastered ? 'mastered' : ''}`;
 
-    const right = document.createElement('div');
-    right.className = 'history-scores';
-    const kindBadge = item.kind === 'mistake' ? 'Từ sai' : 'Từ vựng';
-    right.innerHTML = `
-      <span class="badge ${item.mastered ? 'badge-success' : 'badge-neutral'}">${item.mastered ? 'Đã thuộc' : kindBadge}</span>
-    `;
+      const left = document.createElement('div');
+      left.className = 'save-row-main';
+      const typeLabel = item.type === 'compound' ? 'Từ ghép' : '';
+      left.innerHTML = `
+        <p class="save-row-title">${item.hanzi} <span class="vocab-chip-py">${item.pinyin}</span></p>
+        <p class="save-row-sub">${typeLabel ? `${typeLabel} · ` : ''}${item.note || ''}</p>
+      `;
 
-    card.append(left, right);
-    card.addEventListener('click', () => selectVocabItem(item.id));
-    els.savedVocabList.appendChild(card);
+      const right = document.createElement('div');
+      right.className = 'history-scores';
+      const kindBadge = item.kind === 'mistake' ? 'Từ sai' : 'Từ vựng';
+      right.innerHTML = `
+        <span class="badge ${item.mastered ? 'badge-success' : 'badge-neutral'}">${item.mastered ? 'Đã thuộc' : kindBadge}</span>
+      `;
+
+      card.append(left, right);
+      card.addEventListener('click', () => selectVocabItem(item.id));
+      els.savedVocabList.appendChild(card);
+    });
   });
 
   if (selectedVocabId && filtered.some((x) => x.id === selectedVocabId)) {
@@ -850,11 +1066,24 @@ function selectVocabItem(id, rerenderList = true) {
 
   els.vocabPracticePanel.classList.remove('hidden');
   els.vpResultBox.classList.add('hidden');
-  els.vpKindBadge.textContent = item.kind === 'mistake' ? 'Từ sai cần ôn' : 'Từ vựng đã lưu';
+  els.vpKindBadge.textContent = item.kind === 'mistake' ? 'Từ sai cần ôn' : (item.type === 'compound' ? 'Từ ghép đã lưu' : 'Từ vựng đã lưu');
   els.vpHanzi.textContent = item.hanzi;
   els.vpPinyin.textContent = item.pinyin;
   els.vpNote.textContent = item.note || '';
   els.btnVpMastered.textContent = item.mastered ? 'Bỏ đã thuộc' : 'Đã thuộc';
+
+  els.vpPartsBox.innerHTML = '';
+  if (item.type === 'compound' && Array.isArray(item.parts) && item.parts.length > 1) {
+    els.vpPartsBox.classList.remove('hidden');
+    item.parts.forEach((pt) => {
+      const pill = document.createElement('span');
+      pill.className = 'part-pill';
+      pill.textContent = `${pt.char} (${pt.pinyin})${pt.meaning ? `: ${pt.meaning}` : ''}`;
+      els.vpPartsBox.appendChild(pill);
+    });
+  } else {
+    els.vpPartsBox.classList.add('hidden');
+  }
 }
 
 // --- Patterns View & Self-Test ---
@@ -867,24 +1096,32 @@ function renderSavedPatterns() {
   }
 
   els.savedPatternsList.innerHTML = '';
-  saved.forEach((entry) => {
-    const def = getPatternByKey(entry.key);
-    if (!def) return;
+  const groups = groupByDate(saved);
+  groups.forEach(([dateStr, items]) => {
+    const header = document.createElement('div');
+    header.className = 'date-group-header';
+    header.textContent = formatDateGroupLabel(dateStr);
+    els.savedPatternsList.appendChild(header);
 
-    const card = document.createElement('div');
-    card.className = `saved-item-card ${entry.key === selectedPatternKey ? 'selected' : ''}`;
+    items.forEach((entry) => {
+      const def = getPatternByKey(entry.key);
+      if (!def) return;
 
-    const left = document.createElement('div');
-    left.className = 'save-row-main';
-    left.innerHTML = `<p class="save-row-title">${def.name}</p><p class="save-row-sub">${def.formula}</p>`;
+      const card = document.createElement('div');
+      card.className = `saved-item-card ${entry.key === selectedPatternKey ? 'selected' : ''}`;
 
-    const right = document.createElement('span');
-    right.className = `badge ${entry.passed ? 'badge-success' : 'badge-neutral'}`;
-    right.textContent = entry.passed ? 'Đã đạt' : 'Chưa đạt';
+      const left = document.createElement('div');
+      left.className = 'save-row-main';
+      left.innerHTML = `<p class="save-row-title">${def.name}</p><p class="save-row-sub">${def.formula}</p>`;
 
-    card.append(left, right);
-    card.addEventListener('click', () => selectPattern(entry.key));
-    els.savedPatternsList.appendChild(card);
+      const right = document.createElement('span');
+      right.className = `badge ${entry.passed ? 'badge-success' : 'badge-neutral'}`;
+      right.textContent = entry.passed ? 'Đã đạt' : 'Chưa đạt';
+
+      card.append(left, right);
+      card.addEventListener('click', () => selectPattern(entry.key));
+      els.savedPatternsList.appendChild(card);
+    });
   });
 
   if (selectedPatternKey && saved.some((x) => x.key === selectedPatternKey)) {
@@ -973,7 +1210,36 @@ els.targetInput.addEventListener('input', () => {
   const val = els.targetInput.value.trim();
   const foundIdx = SAMPLES.findIndex((s) => s.hanzi === val);
   els.sampleSelect.value = foundIdx >= 0 ? String(foundIdx) : 'custom';
-  updateTargetDisplay(foundIdx >= 0 ? SAMPLES[foundIdx].meaning : '');
+  updateTargetDisplay(foundIdx >= 0 ? SAMPLES[foundIdx].meaning : '', { autoTranslate: true });
+});
+
+els.btnDictateMic.addEventListener('click', () => {
+  if (dictateStt.isRecording()) {
+    dictateStt.stop();
+  } else {
+    if (stt.isRecording()) stt.stop();
+    els.resultCard.classList.add('hidden');
+    els.knowledgeCard.classList.add('hidden');
+    dictateStt.start();
+  }
+});
+
+els.btnClearInput.addEventListener('click', () => {
+  if (dictateStt.isRecording()) dictateStt.stop();
+  if (stt.isRecording()) stt.stop();
+  clearTimeout(translateTimer);
+  translateSeq++;
+  els.targetInput.value = '';
+  els.sampleSelect.value = 'custom';
+  els.targetPinyin.textContent = '';
+  els.targetMeaning.textContent = '';
+  els.liveTranscript.textContent = '';
+  els.liveBox.classList.add('hidden');
+  els.resultCard.classList.add('hidden');
+  els.knowledgeCard.classList.add('hidden');
+  els.btnRetry.disabled = true;
+  updateClearButtonVisibility();
+  els.targetInput.focus();
 });
 
 els.btnSpeed.addEventListener('click', () => {
@@ -989,6 +1255,7 @@ els.btnMic.addEventListener('click', () => {
   if (stt.isRecording()) {
     stt.stop();
   } else {
+    if (dictateStt.isRecording()) dictateStt.stop();
     els.resultCard.classList.add('hidden');
     els.knowledgeCard.classList.add('hidden');
     stt.start();
@@ -996,6 +1263,7 @@ els.btnMic.addEventListener('click', () => {
 });
 
 els.btnRetry.addEventListener('click', () => {
+  if (dictateStt.isRecording()) dictateStt.stop();
   els.resultCard.classList.add('hidden');
   els.knowledgeCard.classList.add('hidden');
   els.liveTranscript.textContent = '';
@@ -1032,8 +1300,10 @@ els.btnVpDelete.addEventListener('click', () => {
   const list = loadVocabRaw();
   const item = list.find((x) => x.id === selectedVocabId);
   if (item) {
+    const now = Date.now();
     item.deleted = true;
-    item.updatedAt = Date.now();
+    item.deletedAt = now;
+    item.updatedAt = now;
     saveVocab(list);
   }
   selectedVocabId = null;
@@ -1092,8 +1362,10 @@ els.btnPdDelete.addEventListener('click', () => {
   const list = loadPatternsRaw();
   const entry = list.find((x) => x.key === selectedPatternKey);
   if (entry) {
+    const now = Date.now();
     entry.deleted = true;
-    entry.updatedAt = Date.now();
+    entry.deletedAt = now;
+    entry.updatedAt = now;
     savePatterns(list);
   }
   selectedPatternKey = null;
@@ -1171,6 +1443,7 @@ els.btnSaveSettings.addEventListener('click', () => {
     rate: ttsRate,
   });
   stt.configure({ providerType: nextSettings.providerType, endpointUrl: nextSettings.endpointUrl });
+  dictateStt.configure({ providerType: nextSettings.providerType, endpointUrl: nextSettings.endpointUrl });
   vocabStt.configure({ providerType: nextSettings.providerType, endpointUrl: nextSettings.endpointUrl });
   syncSettingsUI();
   els.settingsDialog.close();
@@ -1203,6 +1476,7 @@ const syncEngine = new SyncEngine({
         rate: ttsRate,
       });
       stt.configure({ providerType: safeSettings.providerType, endpointUrl: safeSettings.endpointUrl });
+      dictateStt.configure({ providerType: safeSettings.providerType, endpointUrl: safeSettings.endpointUrl });
       vocabStt.configure({ providerType: safeSettings.providerType, endpointUrl: safeSettings.endpointUrl });
 
       syncSettingsUI();

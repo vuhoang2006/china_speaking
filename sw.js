@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cn-speaking-static-v5';
+const CACHE_NAME = 'cn-speaking-static-v8';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -40,17 +40,16 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.includes('/api/')) return;
   if (request.destination === 'audio' || request.destination === 'video') return;
 
+  // Network-first for static assets so updates deploy immediately, falling back to cache offline
   event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (!response || response.status !== 200 || response.type !== 'basic') {
-          return response;
+    fetch(request)
+      .then((response) => {
+        if (response && response.status === 200 && response.type === 'basic') {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
         }
-        const clone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
         return response;
-      });
-    })
+      })
+      .catch(() => caches.match(request))
   );
 });

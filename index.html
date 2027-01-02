@@ -78,14 +78,24 @@
         </div>
 
         <div class="target-editor">
-          <input
-            id="target-input"
-            class="target-hanzi-input"
-            type="text"
-            placeholder="Nhập hoặc dán câu tiếng Trung..."
-            autocomplete="off"
-            spellcheck="false"
-          />
+          <div class="target-input-wrap">
+            <input
+              id="target-input"
+              class="target-hanzi-input"
+              type="text"
+              placeholder="Nhập, dán hoặc bấm Nói để dịch tiếng Trung..."
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="btn-dictate-mic" class="input-action-btn" type="button" title="Nói tiếng Trung để điền vào ô nhập và dịch" aria-pressed="false">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              </svg>
+              <span id="dictate-mic-label">Nói để dịch</span>
+            </button>
+            <button id="btn-clear-input" class="input-action-btn input-clear-btn hidden" type="button" title="Xóa sạch nội dung" aria-label="Xóa sạch">✕</button>
+          </div>
           <p id="target-pinyin" class="target-pinyin"></p>
           <p id="target-meaning" class="target-meaning"></p>
         </div>
@@ -103,7 +113,7 @@
               <line x1="12" y1="19" x2="12" y2="23"></line>
               <line x1="8" y1="23" x2="16" y2="23"></line>
             </svg>
-            <span id="mic-label">Bấm để nói</span>
+            <span id="mic-label">Luyện phát âm</span>
           </button>
 
           <div class="mic-meta">
@@ -177,6 +187,12 @@
           <span class="section-label">Từ / chỗ sai cần ôn</span>
           <div id="mistakes-save-list" class="save-list"></div>
         </div>
+
+        <!-- Syllable-level Diagnostics -->
+        <div id="syllable-diag-section" class="sub-section hidden">
+          <span class="section-label">Chẩn đoán từng âm tiết (thanh điệu · bật hơi · khẩu hình)</span>
+          <div id="syllable-diag-list" class="diag-list"></div>
+        </div>
       </section>
 
       <!-- 3b. Vocabulary & Grammar Patterns Breakdown -->
@@ -233,6 +249,7 @@
             <h2 id="vp-hanzi" class="vp-hanzi"></h2>
             <p id="vp-pinyin" class="target-pinyin"></p>
             <p id="vp-note" class="target-meaning"></p>
+            <div id="vp-parts-box" class="vp-parts-box hidden"></div>
           </div>
           <div class="tts-controls">
             <button id="btn-vp-tts" class="btn btn-secondary btn-sm" type="button">Nghe</button>

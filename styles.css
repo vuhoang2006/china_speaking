@@ -290,22 +290,62 @@ body {
   margin-top: 14px;
 }
 
-.target-hanzi-input {
-  width: 100%;
-  border: 0;
+.target-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   border-bottom: 1.5px solid var(--border);
-  padding: 6px 2px 8px;
+  padding-bottom: 6px;
+  transition: border-color 0.15s ease;
+}
+
+.target-input-wrap:focus-within {
+  border-bottom-color: var(--accent);
+}
+
+.target-hanzi-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 4px 2px;
   font-family: 'Noto Sans SC', 'Inter', sans-serif;
-  font-size: 26px;
+  font-size: 25px;
   font-weight: 600;
   color: var(--text);
   background: transparent;
   outline: none;
-  transition: border-color 0.15s ease;
 }
 
-.target-hanzi-input:focus {
-  border-bottom-color: var(--accent);
+.input-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.input-action-btn:hover {
+  background: var(--border);
+  color: var(--text);
+}
+
+.input-action-btn.recording {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.input-clear-btn {
+  padding: 5px 9px;
 }
 
 .target-pinyin {
@@ -1016,6 +1056,84 @@ body {
 .badge-success {
   background: var(--success-soft);
   color: var(--success);
+}
+
+/* Syllable Diagnostics */
+.diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diag-card {
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-size: 12.5px;
+}
+
+.diag-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.diag-meta {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.diag-fix {
+  margin: 5px 0 0;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Compound Parts Detail & Date Group Headers */
+.vocab-chip-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.parts-detail,
+.vp-parts-box {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.part-pill {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+
+.date-group-header {
+  margin: 10px 0 2px;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.date-group-header:first-child {
+  margin-top: 2px;
 }
 
 @media (max-width: 600px) {
