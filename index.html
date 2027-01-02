@@ -30,6 +30,7 @@
   </script>
 </head>
 <body>
+  <div id="bg-layer" class="bg-layer" aria-hidden="true"></div>
   <div class="app-shell">
     <!-- Top Header -->
     <header class="topbar">
@@ -478,6 +479,36 @@
             placeholder="http://localhost:8000/api/grade"
           />
           <small class="field-hint">Trả về <code>{phoneticScore, grammarScore, meaningLabel, issues[], suggestion}</code>.</small>
+        </div>
+      </div>
+      <div class="settings-section">
+        <span class="section-label">4. Nền Animation (Cá nhân hóa)</span>
+        <label class="toggle-row" for="bg-enabled-toggle">
+          <input id="bg-enabled-toggle" type="checkbox" />
+          <span>Bật hiệu ứng nền nhẹ (tự tắt khi tab ẩn / giảm chuyển động)</span>
+        </label>
+        <div class="field">
+          <label for="bg-preset-select">Chủ đề nền</label>
+          <select id="bg-preset-select" class="select-input">
+            <option value="static">Tĩnh (mặc định)</option>
+            <option value="ink_glow">Mực tàu / Ánh sáng dịu</option>
+            <option value="aurora">Aurora chậm</option>
+            <option value="frosted_paper">Giấy mờ</option>
+          </select>
+        </div>
+        <div id="bg-controls-group" class="bg-controls-group">
+          <div class="field">
+            <label for="bg-intensity-range">Độ mờ / Cường độ: <strong id="bg-intensity-val">45%</strong></label>
+            <input id="bg-intensity-range" type="range" min="0.1" max="1" step="0.05" value="0.45" />
+          </div>
+          <div class="field">
+            <label for="bg-speed-select">Tốc độ chuyển động</label>
+            <select id="bg-speed-select" class="select-input">
+              <option value="slow">Chậm</option>
+              <option value="medium">Vừa</option>
+              <option value="fast">Nhanh</option>
+            </select>
+          </div>
         </div>
       </div>
       <div class="dialog-actions">

@@ -42,6 +42,10 @@ const DEFAULT_SETTINGS = {
   endpointUrl: '',
   gradingMode: 'local',
   gradingEndpointUrl: '',
+  bgEnabled: true,
+  bgPreset: 'static',
+  bgIntensity: 0.45,
+  bgSpeed: 'slow',
 };
 
 const els = {
@@ -165,6 +169,7 @@ const els = {
   pdFeedbackBox: document.getElementById('pd-feedback-box'),
 
   // Settings Modal
+  bgLayer: document.getElementById('bg-layer'),
   btnSettings: document.getElementById('btn-settings'),
   settingsDialog: document.getElementById('settings-dialog'),
   btnCloseSettings: document.getElementById('btn-close-settings'),
@@ -179,6 +184,12 @@ const els = {
   gradingModeSelect: document.getElementById('grading-mode-select'),
   gradingUrlField: document.getElementById('grading-url-field'),
   gradingEndpointInput: document.getElementById('grading-endpoint-input'),
+  bgEnabledToggle: document.getElementById('bg-enabled-toggle'),
+  bgPresetSelect: document.getElementById('bg-preset-select'),
+  bgControlsGroup: document.getElementById('bg-controls-group'),
+  bgIntensityRange: document.getElementById('bg-intensity-range'),
+  bgIntensityVal: document.getElementById('bg-intensity-val'),
+  bgSpeedSelect: document.getElementById('bg-speed-select'),
   btnSaveSettings: document.getElementById('btn-save-settings'),
 };
 
@@ -1549,6 +1560,26 @@ function selectPattern(key, rerenderList = true) {
 }
 
 // --- Settings UI ---
+const BG_SPEED_MAP = {
+  slow: '28s',
+  medium: '16s',
+  fast: '9s',
+};
+
+function applyBackgroundSettings(settings = loadSettings()) {
+  if (!els.bgLayer) return;
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const enabled = settings.bgEnabled !== false && !reducedMotion;
+  const preset = enabled ? (settings.bgPreset || 'static') : 'static';
+  const intensity = Math.max(0.1, Math.min(1, Number(settings.bgIntensity ?? 0.45)));
+  const duration = BG_SPEED_MAP[settings.bgSpeed] || '28s';
+
+  els.bgLayer.dataset.bgPreset = preset;
+  els.bgLayer.dataset.bgPaused = document.hidden || !enabled || preset === 'static' ? 'true' : 'false';
+  els.bgLayer.style.setProperty('--bg-intensity', String(intensity));
+  els.bgLayer.style.setProperty('--bg-duration', duration);
+}
+
 function toggleSettingsFields() {
   const isTtsApi = els.ttsProviderSelect.value === 'api';
   els.ttsVoiceField.classList.toggle('hidden', isTtsApi);
@@ -1559,6 +1590,9 @@ function toggleSettingsFields() {
 
   const isGradingApi = els.gradingModeSelect.value === 'api';
   els.gradingUrlField.classList.toggle('hidden', !isGradingApi);
+
+  const showBgControls = els.bgEnabledToggle.checked && els.bgPresetSelect.value !== 'static';
+  els.bgControlsGroup.classList.toggle('hidden', !showBgControls);
 }
 
 function syncSettingsUI() {
@@ -1571,8 +1605,16 @@ function syncSettingsUI() {
   els.gradingModeSelect.value = s.gradingMode;
   els.gradingEndpointInput.value = s.gradingEndpointUrl || '';
 
+  els.bgEnabledToggle.checked = s.bgEnabled !== false;
+  els.bgPresetSelect.value = s.bgPreset || 'static';
+  const intensity = Number(s.bgIntensity ?? 0.45);
+  els.bgIntensityRange.value = String(intensity);
+  els.bgIntensityVal.textContent = `${Math.round(intensity * 100)}%`;
+  els.bgSpeedSelect.value = s.bgSpeed || 'slow';
+
   refreshChineseVoicesUI();
   toggleSettingsFields();
+  applyBackgroundSettings(s);
 }
 
 // --- Event Listeners ---
@@ -1884,17 +1926,44 @@ els.btnPdHint.addEventListener('click', () => {
 });
 
 // Settings Listeners
+function previewBackgroundFromModal() {
+  const intensity = Number(els.bgIntensityRange.value || 0.45);
+  els.bgIntensityVal.textContent = `${Math.round(intensity * 100)}%`;
+  toggleSettingsFields();
+  applyBackgroundSettings({
+    bgEnabled: els.bgEnabledToggle.checked,
+    bgPreset: els.bgPresetSelect.value,
+    bgIntensity: intensity,
+    bgSpeed: els.bgSpeedSelect.value,
+  });
+}
+
 els.btnSettings.addEventListener('click', () => {
   syncSettingsUI();
   els.settingsDialog.showModal();
 });
-els.btnCloseSettings.addEventListener('click', () => els.settingsDialog.close());
+els.btnCloseSettings.addEventListener('click', () => {
+  applyBackgroundSettings(loadSettings());
+  els.settingsDialog.close();
+});
+els.settingsDialog.addEventListener('cancel', () => applyBackgroundSettings(loadSettings()));
 els.ttsProviderSelect.addEventListener('change', toggleSettingsFields);
 els.sttProviderSelect.addEventListener('change', toggleSettingsFields);
 els.gradingModeSelect.addEventListener('change', toggleSettingsFields);
+els.bgEnabledToggle.addEventListener('change', previewBackgroundFromModal);
+els.bgPresetSelect.addEventListener('change', previewBackgroundFromModal);
+els.bgIntensityRange.addEventListener('input', previewBackgroundFromModal);
+els.bgSpeedSelect.addEventListener('change', previewBackgroundFromModal);
+
+document.addEventListener('visibilitychange', () => applyBackgroundSettings(loadSettings()));
+window.matchMedia?.('(prefers-reduced-motion: reduce)').addEventListener?.('change', () => {
+  applyBackgroundSettings(loadSettings());
+});
 
 els.btnSaveSettings.addEventListener('click', () => {
+  const prev = loadSettings();
   const nextSettings = {
+    ...prev,
     ttsProvider: els.ttsProviderSelect.value,
     ttsVoiceURI: els.ttsVoiceSelect.value,
     ttsEndpointUrl: els.ttsEndpointInput.value.trim(),
@@ -1902,6 +1971,10 @@ els.btnSaveSettings.addEventListener('click', () => {
     endpointUrl: els.sttEndpointInput.value.trim(),
     gradingMode: els.gradingModeSelect.value,
     gradingEndpointUrl: els.gradingEndpointInput.value.trim(),
+    bgEnabled: els.bgEnabledToggle.checked,
+    bgPreset: els.bgPresetSelect.value,
+    bgIntensity: Number(els.bgIntensityRange.value || 0.45),
+    bgSpeed: els.bgSpeedSelect.value,
     updatedAt: Date.now(),
   };
   saveSettings(nextSettings);
